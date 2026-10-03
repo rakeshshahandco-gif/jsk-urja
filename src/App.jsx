@@ -401,7 +401,7 @@ import { ProtectedPlatformRoute } from '@/components/auth/ProtectedPlatformRoute
 import { PlatformAccessDenied } from '@/components/auth/PlatformAccessDenied';
 import { ToastProvider } from '@/components/ui/Toast';
 import './styles/main.scss';
-import { BrandedSplashGate, BrandedModuleLoader, BrandedLoader } from '@/components/ui/BrandedLoading';
+import { BrandedSplashGate } from '@/components/ui/BrandedLoading';
 
 import { Toaster } from 'react-hot-toast';
 
@@ -418,6 +418,27 @@ const ParamRedirect = ({ to }) => {
     });
     return <Navigate to={target} replace />;
 };
+
+/** Shown only inside the page body while a lazy module chunk loads. */
+function ModuleContentFallback() {
+    return (
+        <div
+            role="status"
+            aria-live="polite"
+            style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minHeight: 220,
+                color: '#64748b',
+                fontSize: 14,
+                fontWeight: 600,
+            }}
+        >
+            Loading…
+        </div>
+    );
+}
 
 function App() {
     return (
@@ -443,7 +464,7 @@ function App() {
                                 />
 
                                 <ModalProvider>
-                                    <Suspense fallback={<BrandedLoader size={120} />}>
+                                    <Suspense fallback={<ModuleContentFallback />}>
                                         <Routes>
                                             {/* Public routes - Login, Forgot Password, Reset Password */}
                                             <Route path="/login" element={<LoginPage />} />
@@ -574,6 +595,7 @@ const AppLayout = () => {
                     }}
                 >
                     <ErrorBoundary>
+                        <Suspense fallback={<ModuleContentFallback />}>
                         <Routes>
                         <Route path="/" element={<ProtectedRoute><ModuleHomePage moduleName="dashboard" title="Home" subtitle="Your Global Shortcuts" isStatic={false} /></ProtectedRoute>} />
                         
@@ -1089,6 +1111,7 @@ const AppLayout = () => {
                         {/* Optional per-user UI customization (gated by ui.advancedCustomizationEnabled; defaults OFF) */}
                         <Route path="/profile/ui-preferences" element={<ProtectedRoute><UiPreferencesPage /></ProtectedRoute>} />
                     </Routes>
+                        </Suspense>
                     </ErrorBoundary>
                 </main>
             </div>
