@@ -96,6 +96,27 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
         const idemKey = creationAudit.idempotencyKey;
         req.salesRequestId = creationAudit.requestId;
         attachRequestId(res, creationAudit.requestId);
+
+        // RULE C + D: SO-linked Tax Invoice requires explicit create intent + idempotency key.
+        // Opening/preparing an invoice form must never POST without these.
+        if (linkedSoId) {
+            const hasCreateIntent =
+                body.explicitInvoiceCreate === true
+                || String(req.headers['x-invoice-create-intent'] || '') === '1';
+            if (!hasCreateIntent) {
+                throw new ApiError(
+                    httpStatus.BAD_REQUEST,
+                    'Tax Invoice from Sales Order requires an explicit Create/Save Invoice action.'
+                );
+            }
+            if (!idemKey) {
+                throw new ApiError(
+                    httpStatus.BAD_REQUEST,
+                    'Idempotency-Key is required when creating a Tax Invoice from a Sales Order.'
+                );
+            }
+        }
+
         const soBillingBefore = linkedSoId
             ? snapshotSalesOrderBillingLink(await SalesOrder.findById(linkedSoId).select('status invoiceId soNumber').lean())
             : null;
@@ -174,7 +195,24 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
 
         let soOverInvoice = null;
         if (linkedSoId) {
-            const soPrepared = await prepareSalesOrderForInvoiceCreation(linkedSoId, session);
+            let soPrepared;
+            try {
+                soPrepared = await prepareSalesOrderForInvoiceCreation(linkedSoId, session);
+            } catch (prepErr) {
+                const msg = String(prepErr?.message || '');
+                if (/not submitted|Draft/i.test(msg)) {
+                    await recordFromRequest(req, body, {
+                        action: SALES_DOC_AUDIT_ACTIONS.SI_CREATE_BLOCKED_DRAFT_SO,
+                        sourceModule: 'salesInvoice',
+                        creationSource: creationAudit.creationSource,
+                        salesOrderId: linkedSoId,
+                        salesOrderNumber: body.soNumber || '',
+                        idempotencyKey: idemKey || '',
+                        details: { blocked: true, reason: msg },
+                    });
+                }
+                throw prepErr;
+            }
             const billingSnap = await getSalesOrderBillingSnapshot(soPrepared, session);
             soOverInvoice = evaluateInvoiceItemsAgainstRemaining(soPrepared, body.items, billingSnap);
             const qtyBlock = shouldBlockInvoiceForRemainingQty(soPrepared, body.items, billingSnap);

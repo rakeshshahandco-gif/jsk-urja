@@ -98,10 +98,12 @@ describe('Forensic hooks are present and remaining-qty business rule is untouche
         assert.match(src, /SI_IDEMPOTENT_REPLAY/);
         assert.match(src, /SI_DUPLICATE_ATTEMPT/);
         assert.match(src, /recordSoBillingRecalcIfChanged/);
+        // Match SI_CREATE only — not SI_CREATE_BLOCKED_* (P0 draft-SO guard logs before commit).
         const createIdx = src.indexOf('export const createSalesInvoice');
-        const commitIdx = src.indexOf('await session.commitTransaction()', createIdx);
-        const auditIdx = src.indexOf('SALES_DOC_AUDIT_ACTIONS.SI_CREATE', createIdx);
-        assert.ok(auditIdx > commitIdx);
+        const createFn = src.slice(createIdx);
+        const commitRel = createFn.indexOf('await session.commitTransaction()');
+        const auditRel = createFn.search(/SALES_DOC_AUDIT_ACTIONS\.SI_CREATE(?![A-Z_])/);
+        assert.ok(commitRel >= 0 && auditRel >= 0 && auditRel > commitRel);
     });
 
     it('sales order controller logs create/update/cancel/restore/delete', () => {

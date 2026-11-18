@@ -749,6 +749,8 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 sourceDocumentNumber: form.soNumber || '',
                 idempotencyKey: idempotencyKeyRef.current,
                 requestId,
+                // RULE C: backend rejects SO-linked create without this explicit intent flag
+                explicitInvoiceCreate: true,
                 items: processedItems.map(i => {
                     const itemGstRate = gstApplicable ? (Number(i.gstRate) || 18) : 0;
                     return {
@@ -901,7 +903,7 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                             </label>
                         )}
                         <button onClick={() => { if (window.confirm('Discard changes?')) navigate(-1); }} style={{ padding: '8px 16px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer', fontWeight: 600, color: '#374151', fontSize: 13 }}>Cancel</button>
-                        <button onClick={handleSubmit} disabled={saving || checkingCreate} style={{ padding: '8px 20px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 7, cursor: (saving || checkingCreate) ? 'wait' : 'pointer', fontWeight: 700, fontSize: 13 }}>
+                        <button type="button" onClick={handleSubmit} disabled={saving || checkingCreate} style={{ padding: '8px 20px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 7, cursor: (saving || checkingCreate) ? 'wait' : 'pointer', fontWeight: 700, fontSize: 13 }}>
                             {checkingCreate
                                 ? 'Checking whether the invoice was created...'
                                 : saving

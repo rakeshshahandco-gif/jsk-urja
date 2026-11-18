@@ -1,0 +1,1 @@
+import{j as e}from"./index-DfFKj_7Q.js";import o from"./ModuleHomePage-D-rBIG6V.js";const s=()=>e.jsxDEV(o,{moduleName:"dashboard",title:"Home",subtitle:"Your Global Shortcuts"},void 0,!1,{fileName:"D:/JSK-ARCHIVE/SALES-INVOICE-OLD/JSK-P0-SO-SI-EXPLICIT-2026-11-18/src/features/dashboard/DashboardPage.jsx",lineNumber:5,columnNumber:12},void 0);export{s as default};

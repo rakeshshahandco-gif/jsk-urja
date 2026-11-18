@@ -401,10 +401,10 @@ export async function prepareSalesOrderForInvoiceCreation(soId, session = null) 
     if (!so) {
         throw new ApiError(httpStatus.NOT_FOUND, 'Linked Sales Order not found');
     }
-    if (so.status === 'Draft') {
+    if (isSalesOrderDraft(so) || so.status === 'Draft') {
         throw new ApiError(
             httpStatus.BAD_REQUEST,
-            'Sales Order must be Confirmed before creating a Tax Invoice'
+            'Linked Sales Order is not submitted — invoice creation denied. Submit the Sales Order first, then create the Tax Invoice explicitly.'
         );
     }
     if (ORDER_TERMINAL_STATUSES.has(so.status)) {

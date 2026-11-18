@@ -201,6 +201,8 @@ export const createSO = asyncHandler(async (req, res) => {
         amountInWords: numWords(roundedTotal),
         financialYear: fy,
         createdBy: req.user.id,
+        // RULE A: create is always Draft. Submit must be an explicit update with intent.
+        status: 'Draft',
     };
 
     // Map Referral Details if present
@@ -361,7 +363,10 @@ export const createTaxInvoiceFromSalesOrder = asyncHandler(async (req, res, next
     }
 
     if (soDoc.status === 'Draft') {
-        throw new ApiError(httpStatus.BAD_REQUEST, 'Sales Order must be Confirmed before creating a Tax Invoice');
+        throw new ApiError(
+            httpStatus.BAD_REQUEST,
+            'Linked Sales Order is not submitted — invoice creation denied. Submit the Sales Order first, then create the Tax Invoice explicitly.'
+        );
     }
     if (['Cancelled', 'Closed', 'Completed'].includes(soDoc.status)) {
         throw new ApiError(
@@ -481,6 +486,7 @@ export const createTaxInvoiceFromSalesOrder = asyncHandler(async (req, res, next
         items,
         status: 'Confirmed',
         idempotencyKey: idempotencyKey || req.headers['idempotency-key'] || null,
+        explicitInvoiceCreate: true,
         creationSource: 'API_SO_CONVERSION',
         creationRoute: req.originalUrl || '/api/v1/sales-orders/:id/create-tax-invoice',
         sourceDocumentType: 'SalesOrder',
@@ -504,8 +510,38 @@ export const updateSO = asyncHandler(async (req, res) => {
         const beforeSnap = snapshotSalesOrderManual(so.toObject());
         await assertSalesOrderCanBeUpdated(so, session);
 
-        const body = req.body;
+        const body = { ...req.body };
         const changes = {};
+
+        // RULE A: Draft → Confirmed only via explicit Submit intent (not generic Save/autosave/retry).
+        const requestedStatus = body.status;
+        const statusChanging =
+            requestedStatus !== undefined
+            && String(requestedStatus) !== String(so.status || 'Draft');
+        if (statusChanging && so.status === 'Draft') {
+            const elevatingOutOfDraft =
+                String(requestedStatus) !== 'Draft'
+                && String(requestedStatus) !== 'Cancelled';
+            if (elevatingOutOfDraft) {
+                const hasSubmitIntent =
+                    body.explicitSubmit === true
+                    || body.submitAction === 'SUBMIT_SALES_ORDER'
+                    || String(req.headers['x-so-submit-intent'] || '') === '1';
+                if (!hasSubmitIntent) {
+                    throw new ApiError(
+                        httpStatus.BAD_REQUEST,
+                        'Draft Sales Order cannot be submitted without an explicit Submit action. Save Draft keeps status Draft.'
+                    );
+                }
+                if (String(requestedStatus) !== 'Confirmed') {
+                    throw new ApiError(
+                        httpStatus.BAD_REQUEST,
+                        'Explicit Sales Order submit must set status to Confirmed.'
+                    );
+                }
+                body.status = 'Confirmed';
+            }
+        }
 
         // Series change (Draft / Confirmed, no invoice): assign next number from new series
         if (body.seriesId && String(body.seriesId) !== String(so.seriesId || '')) {
@@ -529,7 +565,11 @@ export const updateSO = asyncHandler(async (req, res) => {
         }
 
         for (const [key, newValue] of Object.entries(body)) {
-            if (['items', '_id', 'soNumber', 'seriesId', 'sequenceNumber', 'gstApplicable', 'createdBy', 'createdAt', 'updatedAt', '__v'].includes(key)) continue;
+            if ([
+                'items', '_id', 'soNumber', 'seriesId', 'sequenceNumber', 'gstApplicable',
+                'createdBy', 'createdAt', 'updatedAt', '__v',
+                'explicitSubmit', 'submitAction',
+            ].includes(key)) continue;
             
             if (JSON.stringify(so[key]) !== JSON.stringify(newValue)) {
                 changes[key] = { old: so[key], new: newValue };
@@ -598,7 +638,27 @@ export const updateSO = asyncHandler(async (req, res) => {
         session.endSession();
         const afterSnap = snapshotSalesOrderManual(so.toObject());
         const changedFields = diffSalesOrderManual(beforeSnap, afterSnap);
-        if (changedFields.length) {
+        const wasExplicitSubmit =
+            beforeSnap?.status === 'Draft'
+            && so.status === 'Confirmed'
+            && (
+                req.body?.explicitSubmit === true
+                || req.body?.submitAction === 'SUBMIT_SALES_ORDER'
+                || String(req.headers['x-so-submit-intent'] || '') === '1'
+            );
+        if (wasExplicitSubmit) {
+            await recordFromRequest(req, req.body, {
+                action: SALES_DOC_AUDIT_ACTIONS.SO_SUBMIT,
+                sourceModule: 'salesOrder',
+                salesOrderId: so._id,
+                salesOrderNumber: so.soNumber,
+                relatedInvoiceId: so.invoiceId || null,
+                changedFields: changedFields.length
+                    ? changedFields
+                    : [{ field: 'status', from: 'Draft', to: 'Confirmed' }],
+                details: { explicitSubmit: true },
+            });
+        } else if (changedFields.length) {
             await recordFromRequest(req, req.body, {
                 action: SALES_DOC_AUDIT_ACTIONS.SO_UPDATE,
                 sourceModule: 'salesOrder',
