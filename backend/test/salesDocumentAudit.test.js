@@ -98,7 +98,7 @@ describe('Forensic hooks are present and remaining-qty business rule is untouche
         assert.match(src, /SI_IDEMPOTENT_REPLAY/);
         assert.match(src, /SI_DUPLICATE_ATTEMPT/);
         assert.match(src, /recordSoBillingRecalcIfChanged/);
-        // Match SI_CREATE only — not SI_CREATE_BLOCKED_* (P0 draft-SO guard logs before commit).
+        // Match SI_CREATE only — not SI_CREATE_BLOCKED_* (draft-SO / guard logs may appear before commit).
         const createIdx = src.indexOf('export const createSalesInvoice');
         const createFn = src.slice(createIdx);
         const commitRel = createFn.indexOf('await session.commitTransaction()');

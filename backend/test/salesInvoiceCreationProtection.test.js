@@ -128,4 +128,29 @@ describe('No hidden automatic Sales Invoice creation', () => {
         const numberPos = createFn.indexOf('getNextNumberFromSeries');
         assert.ok(blockPos > 0 && numberPos > blockPos, 'qty block must run before series allocation');
     });
+
+    it('rejects Estimate series on Tax Invoice creation path', () => {
+        const invoiceCtrl = read('controllers/salesInvoice.controller.js');
+        const soCtrl = read('controllers/salesOrder.controller.js');
+        assert.match(
+            invoiceCtrl,
+            /Estimate series cannot be used for Tax Invoice creation\. Please select a valid Tax Invoice series\./
+        );
+        assert.match(invoiceCtrl, /intentionalEstimate/);
+        assert.match(soCtrl, /Cannot create a Tax Invoice using an Estimate series/);
+    });
+});
+
+describe('Tax Invoice form never inherits Estimate series', () => {
+    it('SalesInvoiceFormPage clears Estimate inheritance on Tax Invoice mode', () => {
+        const formPath = path.join(__dirname, '../../src/features/sales/SalesInvoiceFormPage.jsx');
+        const src = fs.readFileSync(formPath, 'utf8');
+        assert.match(src, /never inherit Estimate series/i);
+        assert.match(
+            src,
+            /Please select a valid Tax Invoice series\. Estimate series cannot be used for Tax Invoice creation\./
+        );
+        assert.match(src, /documentKind: isEstimateForm \? 'estimate' : 'tax_invoice'/);
+        assert.match(src, /\/sales\/estimates\/new/);
+    });
 });

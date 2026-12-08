@@ -294,7 +294,8 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 : all.filter((x) => !isEstimateSeriesDoc(x));
             setSeriesList(list);
 
-            // From Sales Order: pull the same series the SO used (by id, then by name).
+            // From Sales Order: inherit SO series only when it is valid for this form mode.
+            // Tax Invoice must never keep a hidden/stale Estimate seriesId.
             if (soId) {
                 const prefId = String(soSeriesPrefRef.current.id || '').trim();
                 const prefName = String(soSeriesPrefRef.current.name || '').trim().toLowerCase();
@@ -317,6 +318,28 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                         return { ...p, seriesId: matchId, gstApplicable: p.gstApplicable !== undefined ? p.gstApplicable : gstOn };
                     });
                     await fetchPreviewNo(matchId);
+                    return;
+                }
+
+                if (!isEstimateForm) {
+                    // SO was on Estimate (or unknown) series — clear invalid inheritance; use Tax Invoice default if configured.
+                    const taxDefault = list.find((x) => x.isDefaultForTaxInvoice) || null;
+                    if (taxDefault) {
+                        const matchId = String(taxDefault._id);
+                        const gstOn = taxDefault.gstApplicable !== undefined ? taxDefault.gstApplicable !== false : true;
+                        setForm((p) => ({ ...p, seriesId: matchId, gstApplicable: gstOn }));
+                        await fetchPreviewNo(matchId);
+                    } else {
+                        setForm((p) => {
+                            const stillValid = list.some((x) => String(x._id) === String(p.seriesId || ''));
+                            return stillValid ? p : { ...p, seriesId: '' };
+                        });
+                        setPreviewInvoiceNo('');
+                        toast.error(
+                            'Please select a valid Tax Invoice series. Estimate series cannot be used for Tax Invoice creation.',
+                            { id: 'inv-estimate-series-blocked' }
+                        );
+                    }
                 }
                 return;
             }
@@ -356,14 +379,27 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
             const soSeriesName = String(
                 soSeries?.seriesName || so.seriesName || ''
             ).trim();
-            soSeriesPrefRef.current = { id: soSeriesId, name: soSeriesName };
+            const soSeriesIsEstimate = isEstimateSeriesDoc(soSeries)
+                || String(soSeriesName).toLowerCase() === 'estimate';
 
-            if (soSeriesId) fetchPreviewNo(soSeriesId);
+            // Tax Invoice form: never inherit Estimate series (hidden stale id caused today's incident).
+            // Estimate form: may inherit Estimate series.
+            const mayInheritSeries = isEstimateForm
+                ? (soSeriesIsEstimate || !soSeriesId)
+                : !soSeriesIsEstimate;
+            const inheritSeriesId = mayInheritSeries ? soSeriesId : '';
+            soSeriesPrefRef.current = mayInheritSeries
+                ? { id: soSeriesId, name: soSeriesName }
+                : { id: '', name: '' };
+
+            if (inheritSeriesId) fetchPreviewNo(inheritSeriesId);
+            else if (!isEstimateForm) setPreviewInvoiceNo('');
+
             setForm(p => ({
                 ...p,
                 soId,
                 soNumber: so.soNumber,
-                seriesId: soSeriesId || p.seriesId,
+                seriesId: inheritSeriesId || (isEstimateForm ? p.seriesId : ''),
                 customerName: so.customerName || customerDisplayName(so.customerId) || '',
                 customerId: customerIdStr(so.customerId),
                 customerGstin: so.customerGstin || '',
@@ -373,7 +409,9 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 billingStateCode: so.customerStateCode || '',
                 shippingAddress: so.shippingAddress || '',
                 gstType: so.gstType || 'CGST / SGST',
-                gstApplicable: so.gstApplicable !== undefined ? so.gstApplicable : true,
+                gstApplicable: isEstimateForm
+                    ? false
+                    : (so.gstApplicable !== undefined ? so.gstApplicable : true),
                 buyerOrderNo: so.customerPO || '',
                 buyerOrderDate: so.customerPODate ? so.customerPODate.slice(0, 10) : '',
                 paymentType: so.paymentType || 'Credit',
@@ -440,23 +478,34 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 setPriceHints(Object.fromEntries(pairs.filter(Boolean)));
             });
 
-            // Series list may already be loaded — re-apply SO series into the dropdown now.
+            // Series list may already be loaded — re-apply only a form-valid series.
             getInvoiceSeries({ active: true }).then(async (all) => {
                 const list = isEstimateForm
                     ? (all || []).filter(isEstimateSeriesDoc)
                     : (all || []).filter((x) => !isEstimateSeriesDoc(x));
                 setSeriesList(list);
-                let match = list.find((x) => String(x._id) === soSeriesId) || null;
-                if (!match && soSeriesName) {
+                let match = inheritSeriesId
+                    ? list.find((x) => String(x._id) === inheritSeriesId) || null
+                    : null;
+                if (!match && mayInheritSeries && soSeriesName) {
                     const nameKey = soSeriesName.toLowerCase();
                     match = list.find(
                         (x) => String(x.seriesName || '').trim().toLowerCase() === nameKey
                     ) || null;
                 }
+                if (!match && !isEstimateForm) {
+                    match = list.find((x) => x.isDefaultForTaxInvoice) || null;
+                }
                 if (match) {
                     const matchId = String(match._id);
                     setForm((p) => ({ ...p, seriesId: matchId }));
                     await fetchPreviewNo(matchId);
+                } else if (!isEstimateForm) {
+                    setForm((p) => {
+                        const stillValid = list.some((x) => String(x._id) === String(p.seriesId || ''));
+                        return stillValid ? p : { ...p, seriesId: '' };
+                    });
+                    setPreviewInvoiceNo('');
                 }
             }).catch(() => {});
         }).catch(() => toast.error('Failed to load SO details'));
@@ -700,11 +749,26 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
         if (!form.seriesId) {
             submitLockRef.current = false;
             setSaving(false);
-            return toast.error('⚠️ Please select an Invoice Series. The invoice number is generated from the selected series.');
+            return toast.error(
+                isEstimateForm
+                    ? '⚠️ Please select an Estimate series. The estimate number is generated from the selected series.'
+                    : 'Please select a valid Tax Invoice series. Estimate series cannot be used for Tax Invoice creation.'
+            );
         }
-        
-        const selectedSeries = seriesList.find(s => s._id === form.seriesId);
-        const isEstimate = selectedSeries?.isEstimate === true || selectedSeries?.documentType === 'Estimate';
+
+        const selectedSeries = seriesList.find((s) => String(s._id) === String(form.seriesId));
+        const seriesInDropdown = Boolean(selectedSeries);
+        const isEstimate = isEstimateSeriesDoc(selectedSeries);
+        // Tax Invoice: never submit a stale/hidden Estimate seriesId that is not in the Tax Invoice dropdown.
+        if (!isEstimateForm) {
+            if (!seriesInDropdown || isEstimate) {
+                submitLockRef.current = false;
+                setSaving(false);
+                return toast.error(
+                    'Please select a valid Tax Invoice series. Estimate series cannot be used for Tax Invoice creation.'
+                );
+            }
+        }
         if (isEstimate && form.gstApplicable === true) {
             submitLockRef.current = false;
             setSaving(false);
@@ -743,7 +807,11 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 gstApplicable: isEstimate ? false : gstApplicable,
                 gstVerificationSnapshot: gstSnapshot || undefined,
                 creationSource: resolveWebCreationSource({ soId: form.soId || soId }),
-                creationRoute: soId ? '/sales/invoices/new?soId' : '/sales/invoices/new',
+                creationRoute: isEstimateForm
+                    ? (soId ? '/sales/estimates/new?soId' : '/sales/estimates/new')
+                    : (soId ? '/sales/invoices/new?soId' : '/sales/invoices/new'),
+                documentKind: isEstimateForm ? 'estimate' : 'tax_invoice',
+                estimateOnly: isEstimateForm ? true : undefined,
                 sourceDocumentType: (form.soId || soId) ? 'SalesOrder' : '',
                 sourceDocumentId: form.soId || soId || null,
                 sourceDocumentNumber: form.soNumber || '',

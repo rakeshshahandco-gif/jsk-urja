@@ -298,6 +298,26 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
         }
 
         const isEstimateCreate = isVerifiedEstimateSeries(seriesDoc);
+
+        // HARD GUARD: Create Tax Invoice (SO-linked or tax_invoice kind) must never use Estimate series.
+        // Intentional Estimate create remains allowed (documentKind/estimateOnly/estimates route).
+        if (isEstimateCreate) {
+            const route = String(body.creationRoute || creationAudit.creationRoute || '');
+            const intentionalEstimate =
+                body.estimateOnly === true
+                || body.documentKind === 'estimate'
+                || /\/estimates\b/i.test(route);
+            const claimsTaxInvoice =
+                body.documentKind === 'tax_invoice'
+                || /\/invoices\b/i.test(route)
+                || (linkedSoId && !intentionalEstimate);
+            if (claimsTaxInvoice && !intentionalEstimate) {
+                throw new ApiError(
+                    httpStatus.BAD_REQUEST,
+                    'Estimate series cannot be used for Tax Invoice creation. Please select a valid Tax Invoice series.'
+                );
+            }
+        }
         const createPerm = isEstimateCreate ? 'sales.internal_sales.add' : 'sales.sales_invoices.add';
         if (!checkUserPermission(req.user, createPerm)) {
             throw new ApiError(httpStatus.FORBIDDEN, `Permission denied: ${createPerm} required`);

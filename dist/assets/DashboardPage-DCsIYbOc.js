@@ -1,0 +1,1 @@
+import{j as e}from"./index-DqPWPTcG.js";import o from"./ModuleHomePage-D3MTN-JS.js";const s=()=>e.jsxDEV(o,{moduleName:"dashboard",title:"Home",subtitle:"Your Global Shortcuts"},void 0,!1,{fileName:"D:/JSK-ARCHIVE/SALES-INVOICE-OLD/JSK-P0-ESTIMATE-TAX-SERIES-2026-12-08/src/features/dashboard/DashboardPage.jsx",lineNumber:5,columnNumber:12},void 0);export{s as default};
