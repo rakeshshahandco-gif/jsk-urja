@@ -76,6 +76,16 @@ const userSchema = new mongoose.Schema({
         type: Number,
         default: 90
     },
+    /** Incremented on password reset or admin session invalidation to reject prior JWTs. */
+    tokenVersion: {
+        type: Number,
+        default: 0
+    },
+    /** Timestamp of last password change; tokens issued earlier are rejected. */
+    passwordChangedAt: {
+        type: Date,
+        default: null
+    },
     dataScope: {
         type: String,
         enum: ['All', 'Own', 'Department', 'Assigned'],
@@ -124,6 +134,10 @@ const userSchema = new mongoose.Schema({
 userSchema.pre('save', async function (next) {
     if (!this.isModified('password')) return next();
     this.password = await bcrypt.hash(this.password, 12);
+    if (!this.isNew) {
+        this.passwordChangedAt = new Date();
+        this.tokenVersion = (Number(this.tokenVersion) || 0) + 1;
+    }
     next();
 });
 

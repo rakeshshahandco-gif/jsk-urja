@@ -16,6 +16,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+// Render terminates TLS at a single trusted reverse proxy hop;
+// trust proxy = 1 resolves real client IP into req.ip without trusting spoofed chains.
+app.set('trust proxy', 1);
 
 const HANDLOOM_FRONTEND_ORIGIN = 'https://handloom-crm-frontend.onrender.com';
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { createSalesOrder, getSalesOrderById, updateSalesOrder, getInvoiceSeries, getInvoiceSeriesById, previewNextInvoiceNo } from '@/services/salesApi';
+import { createSalesOrder, getSalesOrderById, updateSalesOrder, submitSalesOrder, getInvoiceSeries, getInvoiceSeriesById, previewNextInvoiceNo } from '@/services/salesApi';
+import { useAuth } from '@/hooks/useAuth';
 import { getCustomers, searchCustomers, getCustomer } from '@/services/customerApi';
 import { getItems } from '@/services/itemApi';
 import { getStickers } from '@/services/stickerApi';
@@ -113,6 +114,8 @@ const Field = ({ label: l, children }) => <div><label style={label}>{l}</label>{
 export default function SalesOrderFormPage() {
     const navigate = useNavigate();
     const { id } = useParams();
+    const { hasPermission } = useAuth();
+    const canSubmitOrder = !hasPermission || hasPermission('sales.sales_orders.submit');
     const isEdit = Boolean(id);
     const [saving, setSaving] = useState(false);
     const [loading, setLoading] = useState(isEdit);
@@ -519,25 +522,28 @@ export default function SalesOrderFormPage() {
             const effectiveFreightGstRate = gstApplicable
                 ? (Number(form.freightGstRate) || Number(form.items[0]?.gstRate) || 18)
                 : 0;
-            const payload = {
+            const basePayload = {
                 ...form,
                 seriesId: normalizeSeriesId(form.seriesId) || form.seriesId,
                 seriesName: selectedSeries?.seriesName || form.seriesName || '',
-                // Create/Save Draft always Draft; Confirmed only on explicit Submit with intent flag.
-                status: isExplicitSubmit ? 'Confirmed' : 'Draft',
                 freightAmount: Number(form.freightAmount) || 0,
                 freightGstRate: effectiveFreightGstRate,
                 items: form.items.map(i => ({ ...i, qty: Number(i.qty), rate: Number(i.rate), gstRate: Number(i.gstRate) || 18 })),
-                ...(isExplicitSubmit
-                    ? { explicitSubmit: true, submitAction: 'SUBMIT_SALES_ORDER' }
-                    : {}),
             };
             if (isEdit) {
-                await updateSalesOrder(id, payload);
-                toast.success(isExplicitSubmit ? 'Sales Order submitted (Confirmed). No Tax Invoice was created.' : 'Updated!');
+                // Generic PUT /sales-orders/:id must NEVER send lifecycle status.
+                const { status: _omitStatus, submittedBy: _omitSubBy, submittedAt: _omitSubAt, ...draftUpdatePayload } = basePayload;
+                await updateSalesOrder(id, draftUpdatePayload);
+                if (isExplicitSubmit) {
+                    // Dedicated state-transition endpoint: Draft -> Confirmed (never creates invoice)
+                    await submitSalesOrder(id);
+                    toast.success('Sales Order submitted (Confirmed). No Tax Invoice was created.');
+                } else {
+                    toast.success('Draft saved!');
+                }
                 navigate(PATHS.SALES.ORDER_DETAIL(id));
             } else {
-                const so = await createSalesOrder(payload);
+                const so = await createSalesOrder({ ...basePayload, status: 'Draft' });
                 toast.success('Sales Order created as Draft!');
                 navigate(PATHS.SALES.ORDER_DETAIL(so._id));
             }
@@ -950,7 +956,7 @@ export default function SalesOrderFormPage() {
                             {saving ? 'Saving...' : isEdit ? 'Save Draft' : 'Save as Draft'}
                         </button>
                     )}
-                    {isEdit && form.status === 'Draft' && (
+                    {isEdit && form.status === 'Draft' && canSubmitOrder && (
                         <button type="button" onClick={() => handleSubmit('Confirmed')} disabled={saving} style={{ padding: '10px 24px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14, boxShadow: '0 2px 8px rgba(13,148,136,0.3)' }}>
                             {saving ? 'Processing...' : '✓ Submit Order'}
                         </button>

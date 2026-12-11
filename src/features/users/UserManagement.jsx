@@ -4,7 +4,8 @@ import { Button, useModal } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useCompany } from '@/contexts/CompanyContext';
 import { AddUserForm } from './components/AddUserForm';
-import { UserPlus, RefreshCw } from 'lucide-react';
+import { ResetPasswordModal } from './components/ResetPasswordModal';
+import { UserPlus, RefreshCw, LogOut } from 'lucide-react';
 import { userService } from '@/services/user.service';
 import { ROLE_CONFIG, PERMISSION_LABELS, ROLES } from '@/utils/permissions';
 import styles from './UserManagement.module.scss';
@@ -18,6 +19,11 @@ export const UserManagement = () => {
     const { selectedCompany } = useCompany();
     const [users, setUsers] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [resetPwdUser, setResetPwdUser] = useState(null);
+    const [loggingOutAll, setLoggingOutAll] = useState(false);
+
+    const currentRoleLower = String(currentUser?.roleName || currentUser?.role?.name || '').toLowerCase();
+    const isActingAdmin = currentRoleLower === 'admin' || currentRoleLower === 'superadmin';
 
     const fetchUsers = useCallback(async () => {
         try {
@@ -142,8 +148,50 @@ export const UserManagement = () => {
         }
     };
 
-    const handleResetPassword = (userId) => {
-        alert(`Password reset link sent to user (Implement separately via email service)`);
+    const handleResetPassword = (targetUser) => {
+        if (!isActingAdmin) {
+            toast.error('Only Administrators can reset user passwords.');
+            return;
+        }
+        setResetPwdUser(targetUser);
+    };
+
+    const handleForceLogout = async (targetUser) => {
+        if (!isActingAdmin) {
+            toast.error('Only Administrators can force logout users.');
+            return;
+        }
+        if (!window.confirm(`Force logout all active sessions for ${targetUser.name} (${targetUser.username})?\n\nTheir password will NOT be changed, but they will be signed out immediately on all devices.`)) {
+            return;
+        }
+        try {
+            const res = await userService.invalidateUserSessions(targetUser._id);
+            if (res?.success) {
+                toast.success(res.message || `All sessions logged out for ${targetUser.username}`);
+            }
+        } catch (error) {
+            const message = error.response?.data?.message || error.message || 'Failed to invalidate user sessions';
+            toast.error(message);
+        }
+    };
+
+    const handleLogoutAllUsers = async () => {
+        if (!isActingAdmin || loggingOutAll) return;
+        if (!window.confirm('EMERGENCY ACTION: Log out ALL CRM users immediately?\n\nEvery active user (including yourself) will be signed out and required to log in again. Passwords will NOT be changed.')) {
+            return;
+        }
+        try {
+            setLoggingOutAll(true);
+            const res = await userService.invalidateAllSessions();
+            if (res?.success) {
+                toast.success(res.message || 'All CRM user sessions have been invalidated.');
+            }
+        } catch (error) {
+            const message = error.response?.data?.message || error.message || 'Failed to log out all users';
+            toast.error(message);
+        } finally {
+            setLoggingOutAll(false);
+        }
     };
     
     const handleSyncPermissions = async () => {
@@ -223,7 +271,18 @@ export const UserManagement = () => {
                         {' '}Legacy JSK users (not company-restricted) appear in every company list until you assign companies on edit.
                     </p>
                 </div>
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    {isActingAdmin && (
+                        <Button
+                            onClick={handleLogoutAllUsers}
+                            disabled={loggingOutAll}
+                            variant="outline"
+                            startIcon={<LogOut size={16} />}
+                            style={{ borderColor: '#fca5a5', color: '#dc2626' }}
+                        >
+                            {loggingOutAll ? 'Logging out...' : 'Logout All CRM Users'}
+                        </Button>
+                    )}
                     <Button onClick={handleSyncPermissions} variant="outline" startIcon={<RefreshCw size={18} />}>
                         Sync Permissions
                     </Button>
@@ -305,13 +364,25 @@ export const UserManagement = () => {
                                             >
                                                 {user.isActive ? '⏸️' : '▶️'}
                                             </button>
-                                            <button
-                                                className={styles.actionButton}
-                                                onClick={() => handleResetPassword(user._id)}
-                                                title="Reset Password"
-                                            >
-                                                🔑
-                                            </button>
+                                            {isActingAdmin && (
+                                                <>
+                                                    <button
+                                                        className={styles.actionButton}
+                                                        onClick={() => handleResetPassword(user)}
+                                                        title="Reset Password & Log Out All Sessions"
+                                                    >
+                                                        🔑
+                                                    </button>
+                                                    <button
+                                                        className={styles.actionButton}
+                                                        onClick={() => handleForceLogout(user)}
+                                                        title="Force Logout All Sessions"
+                                                        disabled={isCurrentUser}
+                                                    >
+                                                        🚪
+                                                    </button>
+                                                </>
+                                            )}
                                             <button
                                                 className={styles.actionButton}
                                                 onClick={() => handleDeleteUser(user)}
@@ -328,6 +399,14 @@ export const UserManagement = () => {
                     </tbody>
                 </table>
             </div>
+
+            {resetPwdUser && (
+                <ResetPasswordModal
+                    targetUser={resetPwdUser}
+                    onClose={() => setResetPwdUser(null)}
+                    onSuccess={() => fetchUsers()}
+                />
+            )}
         </div>
     );
 };

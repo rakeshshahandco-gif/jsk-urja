@@ -190,6 +190,15 @@ const salesInvoiceSchema = new mongoose.Schema({
     requestId: { type: String, default: '', trim: true },
     createdFromUserAgent: { type: String, default: '', trim: true },
     createdFromIp: { type: String, default: '', trim: true },
+    // Explicit final confirmation & forensic metadata (nullable/backward-compatible)
+    confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    confirmedAt: { type: Date, default: null },
+    confirmationChannel: { type: String, default: '', trim: true },
+    documentKind: { type: String, default: '', trim: true },
+    explicitInvoiceCreate: { type: Boolean, default: null },
+    invoiceConfirmation: { type: Boolean, default: null },
+    clientIp: { type: String, default: '', trim: true },
+    userAgent: { type: String, default: '', trim: true },
     
     financialYear: { type: String, trim: true }, // e.g. "2025-2026"
 

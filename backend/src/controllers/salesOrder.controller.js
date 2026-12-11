@@ -18,6 +18,12 @@ import {
     snapshotSalesOrderManual,
     diffSalesOrderManual,
 } from '../utils/salesDocumentAudit.util.js';
+import {
+    validateGenericSoUpdateStatus,
+    resolveRestoredSalesOrderStatus,
+    isValidTaxInvoiceSeries,
+} from '../utils/salesHardening.util.js';
+import { extractClientIp, extractUserAgent } from '../utils/clientIp.util.js';
 
 function assertSeriesAllowedOnSalesOrder(series) {
     const documentType = String(series?.documentType || '').trim();
@@ -384,7 +390,19 @@ export const createTaxInvoiceFromSalesOrder = asyncHandler(async (req, res, next
         throw new ApiError(httpStatus.BAD_REQUEST, 'Sales Order has no valid item lines');
     }
 
-    const { seriesId, invoiceDate, idempotencyKey } = req.body || {};
+    const { seriesId, invoiceDate, idempotencyKey, explicitInvoiceCreate, invoiceConfirmation, confirmationChannel } = req.body || {};
+    if (explicitInvoiceCreate !== true) {
+        throw new ApiError(
+            httpStatus.BAD_REQUEST,
+            'Tax Invoice from Sales Order requires explicitInvoiceCreate=true.'
+        );
+    }
+    if (invoiceConfirmation !== true) {
+        throw new ApiError(
+            httpStatus.BAD_REQUEST,
+            'Tax Invoice creation requires final user confirmation (invoiceConfirmation=true).'
+        );
+    }
     if (!seriesId) {
         throw new ApiError(
             httpStatus.BAD_REQUEST,
@@ -398,6 +416,9 @@ export const createTaxInvoiceFromSalesOrder = asyncHandler(async (req, res, next
     }
     if (series.isEstimate === true || series.documentType === 'Estimate') {
         throw new ApiError(httpStatus.BAD_REQUEST, 'Cannot create a Tax Invoice using an Estimate series');
+    }
+    if (!isValidTaxInvoiceSeries(series)) {
+        throw new ApiError(httpStatus.BAD_REQUEST, 'Selected series is not a valid Tax Invoice series');
     }
 
     const gstApplicable = soPrepared.gstApplicable !== false && series.gstApplicable !== false;
@@ -487,6 +508,9 @@ export const createTaxInvoiceFromSalesOrder = asyncHandler(async (req, res, next
         status: 'Confirmed',
         idempotencyKey: idempotencyKey || req.headers['idempotency-key'] || null,
         explicitInvoiceCreate: true,
+        invoiceConfirmation: true,
+        confirmationChannel: String(confirmationChannel || 'API_FINAL_CONFIRMATION'),
+        documentKind: 'tax_invoice',
         creationSource: 'API_SO_CONVERSION',
         creationRoute: req.originalUrl || '/api/v1/sales-orders/:id/create-tax-invoice',
         sourceDocumentType: 'SalesOrder',
@@ -498,7 +522,86 @@ export const createTaxInvoiceFromSalesOrder = asyncHandler(async (req, res, next
     return createSalesInvoice(req, res, next);
 });
 
-// ------- UPDATE SO -------
+// ------- SUBMIT SO (DEDICATED STATE TRANSITION: Draft -> Confirmed) -------
+export const submitSO = asyncHandler(async (req, res) => {
+    if (!checkUserPermission(req.user, 'sales.sales_orders.submit')) {
+        throw new ApiError(httpStatus.FORBIDDEN, 'Permission denied: sales.sales_orders.submit required');
+    }
+
+    const requestId = ensureSalesRequestId(req, req.body);
+    attachRequestId(res, requestId);
+    const session = await mongoose.startSession();
+    session.startTransaction();
+    try {
+        const so = await SalesOrder.findById(req.params.id).session(session);
+        if (!so) throw new ApiError(httpStatus.NOT_FOUND, 'Sales Order not found');
+        if (so.isDeleted === true) {
+            throw new ApiError(httpStatus.BAD_REQUEST, 'Deleted Sales Order cannot be submitted.');
+        }
+
+        // Idempotent repeated submit: already Confirmed -> no duplicate audit, no invoice creation.
+        if (so.status === 'Confirmed') {
+            await session.abortTransaction();
+            session.endSession();
+            return res.json({ success: true, data: so, alreadySubmitted: true, requestId });
+        }
+
+        if (so.status !== 'Draft') {
+            throw new ApiError(
+                httpStatus.BAD_REQUEST,
+                `Only Draft Sales Orders can be submitted (current status: ${so.status}).`
+            );
+        }
+
+        const now = new Date();
+        so.status = 'Confirmed';
+        so.submittedBy = req.user.id;
+        so.submittedAt = now;
+        so.updatedBy = req.user.id;
+        await so.save({ session });
+
+        await AuditLog.create([{
+            user: req.user.id,
+            action: 'UPDATE',
+            module: 'SalesOrder',
+            resourceId: so._id,
+            description: `Submitted Sales Order ${so.soNumber} (Draft -> Confirmed)`,
+            details: {
+                status: { old: 'Draft', new: 'Confirmed' },
+                submittedBy: req.user.id,
+                submittedAt: now,
+            },
+            ipAddress: extractClientIp(req),
+            userAgent: extractUserAgent(req),
+        }], { session });
+
+        await session.commitTransaction();
+        session.endSession();
+
+        await recordFromRequest(req, req.body, {
+            action: SALES_DOC_AUDIT_ACTIONS.SO_SUBMIT,
+            sourceModule: 'salesOrder',
+            salesOrderId: so._id,
+            salesOrderNumber: so.soNumber,
+            relatedInvoiceId: so.invoiceId || null,
+            changedFields: [{ field: 'status', from: 'Draft', to: 'Confirmed' }],
+            details: {
+                explicitSubmit: true,
+                dedicatedEndpoint: true,
+                submittedBy: String(req.user.id),
+                submittedAt: now.toISOString(),
+            },
+        });
+
+        res.json({ success: true, data: so, requestId });
+    } catch (error) {
+        await session.abortTransaction();
+        session.endSession();
+        throw error;
+    }
+});
+
+// ------- UPDATE SO (GENERIC EDIT — NEVER CHANGES LIFECYCLE STATUS) -------
 export const updateSO = asyncHandler(async (req, res) => {
     const requestId = ensureSalesRequestId(req, req.body);
     attachRequestId(res, requestId);
@@ -513,35 +616,12 @@ export const updateSO = asyncHandler(async (req, res) => {
         const body = { ...req.body };
         const changes = {};
 
-        // RULE A: Draft → Confirmed only via explicit Submit intent (not generic Save/autosave/retry).
-        const requestedStatus = body.status;
-        const statusChanging =
-            requestedStatus !== undefined
-            && String(requestedStatus) !== String(so.status || 'Draft');
-        if (statusChanging && so.status === 'Draft') {
-            const elevatingOutOfDraft =
-                String(requestedStatus) !== 'Draft'
-                && String(requestedStatus) !== 'Cancelled';
-            if (elevatingOutOfDraft) {
-                const hasSubmitIntent =
-                    body.explicitSubmit === true
-                    || body.submitAction === 'SUBMIT_SALES_ORDER'
-                    || String(req.headers['x-so-submit-intent'] || '') === '1';
-                if (!hasSubmitIntent) {
-                    throw new ApiError(
-                        httpStatus.BAD_REQUEST,
-                        'Draft Sales Order cannot be submitted without an explicit Submit action. Save Draft keeps status Draft.'
-                    );
-                }
-                if (String(requestedStatus) !== 'Confirmed') {
-                    throw new ApiError(
-                        httpStatus.BAD_REQUEST,
-                        'Explicit Sales Order submit must set status to Confirmed.'
-                    );
-                }
-                body.status = 'Confirmed';
-            }
+        // HARD STATE MACHINE: Generic PUT /sales-orders/:id can NEVER change lifecycle status.
+        const statusGuard = validateGenericSoUpdateStatus(so.status, body.status);
+        if (!statusGuard.allowed) {
+            throw new ApiError(httpStatus.BAD_REQUEST, statusGuard.message);
         }
+        delete body.status;
 
         // Series change (Draft / Confirmed, no invoice): assign next number from new series
         if (body.seriesId && String(body.seriesId) !== String(so.seriesId || '')) {
@@ -568,6 +648,7 @@ export const updateSO = asyncHandler(async (req, res) => {
             if ([
                 'items', '_id', 'soNumber', 'seriesId', 'sequenceNumber', 'gstApplicable',
                 'createdBy', 'createdAt', 'updatedAt', '__v',
+                'status', 'submittedBy', 'submittedAt', 'statusBeforeCancel',
                 'explicitSubmit', 'submitAction',
             ].includes(key)) continue;
             
@@ -629,8 +710,8 @@ export const updateSO = asyncHandler(async (req, res) => {
                 resourceId: so._id,
                 description: `Updated Sales Order ${so.soNumber}`,
                 details: changes,
-                ipAddress: req.ip,
-                userAgent: req.headers['user-agent']
+                ipAddress: extractClientIp(req),
+                userAgent: extractUserAgent(req)
             }], { session });
         }
 
@@ -638,27 +719,7 @@ export const updateSO = asyncHandler(async (req, res) => {
         session.endSession();
         const afterSnap = snapshotSalesOrderManual(so.toObject());
         const changedFields = diffSalesOrderManual(beforeSnap, afterSnap);
-        const wasExplicitSubmit =
-            beforeSnap?.status === 'Draft'
-            && so.status === 'Confirmed'
-            && (
-                req.body?.explicitSubmit === true
-                || req.body?.submitAction === 'SUBMIT_SALES_ORDER'
-                || String(req.headers['x-so-submit-intent'] || '') === '1'
-            );
-        if (wasExplicitSubmit) {
-            await recordFromRequest(req, req.body, {
-                action: SALES_DOC_AUDIT_ACTIONS.SO_SUBMIT,
-                sourceModule: 'salesOrder',
-                salesOrderId: so._id,
-                salesOrderNumber: so.soNumber,
-                relatedInvoiceId: so.invoiceId || null,
-                changedFields: changedFields.length
-                    ? changedFields
-                    : [{ field: 'status', from: 'Draft', to: 'Confirmed' }],
-                details: { explicitSubmit: true },
-            });
-        } else if (changedFields.length) {
+        if (changedFields.length) {
             await recordFromRequest(req, req.body, {
                 action: SALES_DOC_AUDIT_ACTIONS.SO_UPDATE,
                 sourceModule: 'salesOrder',
@@ -762,6 +823,8 @@ export const cancelSO = asyncHandler(async (req, res) => {
         throw new ApiError(httpStatus.BAD_REQUEST, 'Submitted Sales Order cannot be cancelled.');
     }
 
+    const statusBeforeCancel = so.status || 'Draft';
+    so.statusBeforeCancel = statusBeforeCancel;
     so.status = 'Cancelled';
     so.updatedBy = req.user.id;
     await so.save();
@@ -772,8 +835,9 @@ export const cancelSO = asyncHandler(async (req, res) => {
         module: 'SalesOrder',
         resourceId: so._id,
         description: `Cancelled Sales Order ${so.soNumber}`,
-        ipAddress: req.ip,
-        userAgent: req.headers['user-agent']
+        details: { statusBeforeCancel },
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req)
     });
 
     const requestId = ensureSalesRequestId(req, req.body);
@@ -784,7 +848,8 @@ export const cancelSO = asyncHandler(async (req, res) => {
         salesOrderId: so._id,
         salesOrderNumber: so.soNumber,
         relatedInvoiceId: so.invoiceId || null,
-        changedFields: [{ field: 'status', from: 'Draft', to: 'Cancelled' }],
+        changedFields: [{ field: 'status', from: statusBeforeCancel, to: 'Cancelled' }],
+        details: { statusBeforeCancel },
     });
 
     res.json({ success: true, data: so, requestId });
@@ -848,12 +913,30 @@ export const restoreSO = asyncHandler(async (req, res) => {
         so.deletedBy = null;
         so.deleteReason = '';
     } 
-    // Case 2: Restore if Cancelled (Admin only)
+    // Case 2: Restore if Cancelled (Admin only) — return to accurate prior lifecycle status (Draft vs Confirmed)
     else if (so.status === 'Cancelled') {
         if (!isAdmin) {
             throw new ApiError(httpStatus.FORBIDDEN, 'Only Admins can restore cancelled sales orders');
         }
-        so.status = 'Confirmed';
+        let auditPriorStatus = '';
+        if (!so.statusBeforeCancel) {
+            const lastCancelAudit = await AuditLog.findOne({
+                salesOrderId: so._id,
+                action: SALES_DOC_AUDIT_ACTIONS.SO_CANCEL,
+            }).sort({ createdAt: -1 }).lean();
+            const statusChange = (lastCancelAudit?.changedFields || []).find((f) => f.field === 'status');
+            if (statusChange?.from === 'Draft' || statusChange?.from === 'Confirmed') {
+                auditPriorStatus = statusChange.from;
+            } else {
+                const hadSubmit = await AuditLog.exists({
+                    salesOrderId: so._id,
+                    action: SALES_DOC_AUDIT_ACTIONS.SO_SUBMIT,
+                });
+                if (hadSubmit) auditPriorStatus = 'Confirmed';
+            }
+        }
+        so.status = resolveRestoredSalesOrderStatus(so, { auditPriorStatus });
+        so.statusBeforeCancel = '';
     } 
     else {
         throw new ApiError(httpStatus.BAD_REQUEST, 'Sales Order is neither deleted nor cancelled');
@@ -867,10 +950,10 @@ export const restoreSO = asyncHandler(async (req, res) => {
         action: 'REOPEN',
         module: 'SalesOrder',
         resourceId: so._id,
-        description: `Restored Sales Order ${so.soNumber} from ${so.status === 'Cancelled' ? 'Cancelled' : 'Deleted'} state`,
-        details: { reason: req.body.reason || 'Restored by user' },
-        ipAddress: req.ip,
-        userAgent: req.headers['user-agent']
+        description: `Restored Sales Order ${so.soNumber} from ${wasDeleted ? 'Deleted' : 'Cancelled'} state to ${so.status}`,
+        details: { reason: req.body.reason || 'Restored by user', restoredStatus: so.status },
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req)
     });
 
     const requestId = ensureSalesRequestId(req, req.body);

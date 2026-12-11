@@ -17,6 +17,7 @@ import { FollowUpForm, FollowupDashboard } from '@/features/followup/components'
 import { TalkWithCustomerForm } from '@/features/conversations/components/TalkWithCustomerForm';
 import { UserManagement } from '@/features/users/UserManagement';
 import { LoginPage } from '@/features/auth/LoginPage';
+import { ForceChangePasswordPage } from '@/features/auth/ForceChangePasswordPage';
 import CompanyProfilePage from '@/features/settings/CompanyProfilePage';
 import CompaniesListPage from '@/features/companies/CompaniesListPage';
 import WhatsAppSettingsPage from '@/features/settings/WhatsAppSettingsPage';
@@ -473,6 +474,14 @@ function App() {
                                             <Route path="/forgot-password/:slug" element={<ForgotPasswordPage />} />
                                             <Route path="/reset-password" element={<ResetPasswordPage />} />
                                             <Route path="/reset-password/:slug" element={<ResetPasswordPage />} />
+                                            <Route
+                                                path="/change-password"
+                                                element={
+                                                    <ProtectedRoute allowForcePasswordChange>
+                                                        <ForceChangePasswordPage />
+                                                    </ProtectedRoute>
+                                                }
+                                            />
                                             <Route path="/public/invoice/:token" element={<PublicInvoicePage />} />
 
                                             {/* Full-screen pages without sidebar */}

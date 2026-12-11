@@ -32,8 +32,13 @@ router.route('/')
 // Admin only routes
 router.use(authorize('superadmin', 'admin'));
 
+router.post('/invalidate-all-sessions', userController.invalidateAllSessions);
+
 router.route('/')
     .post(userController.createUser);
+
+router.post('/:id/reset-password', userController.resetUserPassword);
+router.post('/:id/invalidate-sessions', userController.invalidateUserSessions);
 
 router.route('/:id')
     .get(userController.getUser)

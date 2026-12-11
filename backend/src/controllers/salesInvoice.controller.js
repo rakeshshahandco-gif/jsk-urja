@@ -46,6 +46,8 @@ import {
     SALES_DOC_AUDIT_ACTIONS,
 } from '../services/salesDocumentAudit.service.js';
 import { attachRequestId, snapshotSalesOrderBillingLink } from '../utils/salesDocumentAudit.util.js';
+import { validateSalesInvoiceHardening } from '../utils/salesHardening.util.js';
+import { extractClientIp, extractUserAgent } from '../utils/clientIp.util.js';
 import logger from '../utils/logger.js';
 import { isGstr1PeriodFiled } from '../services/gstr1InvoiceCorrection.service.js';
 import { Gstr3bAdjustment } from '../models/gstr3bAdjustment.model.js';
@@ -97,24 +99,16 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
         req.salesRequestId = creationAudit.requestId;
         attachRequestId(res, creationAudit.requestId);
 
-        // RULE C + D: SO-linked Tax Invoice requires explicit create intent + idempotency key.
-        // Opening/preparing an invoice form must never POST without these.
-        if (linkedSoId) {
-            const hasCreateIntent =
-                body.explicitInvoiceCreate === true
-                || String(req.headers['x-invoice-create-intent'] || '') === '1';
-            if (!hasCreateIntent) {
-                throw new ApiError(
-                    httpStatus.BAD_REQUEST,
-                    'Tax Invoice from Sales Order requires an explicit Create/Save Invoice action.'
-                );
-            }
-            if (!idemKey) {
-                throw new ApiError(
-                    httpStatus.BAD_REQUEST,
-                    'Idempotency-Key is required when creating a Tax Invoice from a Sales Order.'
-                );
-            }
+        // RULE C + D + FINAL CONFIRMATION: SO-linked Tax Invoice requires explicit create intent,
+        // final confirmation flag, and idempotency key. Intentional Estimate flow remains preserved.
+        const intentCheck = validateSalesInvoiceHardening({
+            linkedSoId,
+            body,
+            headers: req.headers || {},
+            idempotencyKey: idemKey,
+        });
+        if (!intentCheck.ok) {
+            throw new ApiError(intentCheck.status || httpStatus.BAD_REQUEST, intentCheck.message);
         }
 
         const soBillingBefore = linkedSoId
@@ -276,51 +270,55 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
         let displayInvoiceNumber = body.displayInvoiceNumber || '';
         let seriesDoc = null;
 
-        if (!invoiceNumber && body.seriesId) {
+        if (body.seriesId) {
             seriesDoc = await InvoiceSeries.findById(body.seriesId).session(session);
             if (!seriesDoc) throw new ApiError(httpStatus.NOT_FOUND, 'Invoice series not found');
-
-            // --- STRICT RULE: Estimate series cannot have GST ---
-            if (seriesDoc.isEstimate === true || seriesDoc.documentType === 'Estimate') {
-                if (body.gstApplicable === true) {
-                    throw new ApiError(httpStatus.BAD_REQUEST, 'Estimate document is a non-GST document and cannot be included in GSTR-1 or GSTR-3B.');
-                }
-            }
-
-            const numbering = await getNextNumberFromSeries(SalesInvoice, body.seriesId, fy, session);
-            if (numbering) {
-                sequenceNumber = numbering.sequenceNumber;
-                displayInvoiceNumber = numbering.displayInvoiceNumber;
-                invoiceNumber = displayInvoiceNumber; // Sync for module compatibility
-            }
-        } else if (body.seriesId && !seriesDoc) {
-            seriesDoc = await InvoiceSeries.findById(body.seriesId).session(session);
         }
 
         const isEstimateCreate = isVerifiedEstimateSeries(seriesDoc);
 
-        // HARD GUARD: Create Tax Invoice (SO-linked or tax_invoice kind) must never use Estimate series.
-        // Intentional Estimate create remains allowed (documentKind/estimateOnly/estimates route).
+        // --- STRICT RULE: Estimate series cannot have GST & cannot be used for Tax Invoice creation ---
         if (isEstimateCreate) {
-            const route = String(body.creationRoute || creationAudit.creationRoute || '');
+            if (body.gstApplicable === true) {
+                throw new ApiError(httpStatus.BAD_REQUEST, 'Estimate document is a non-GST document and cannot be included in GSTR-1 or GSTR-3B.');
+            }
             const intentionalEstimate =
-                body.estimateOnly === true
-                || body.documentKind === 'estimate'
-                || /\/estimates\b/i.test(route);
-            const claimsTaxInvoice =
-                body.documentKind === 'tax_invoice'
-                || /\/invoices\b/i.test(route)
-                || (linkedSoId && !intentionalEstimate);
-            if (claimsTaxInvoice && !intentionalEstimate) {
+                body.estimateOnly === true ||
+                String(body.documentKind || '').toLowerCase() === 'estimate' ||
+                String(body.creationRoute || creationAudit.creationRoute || '').toLowerCase().includes('/estimates');
+            if (!intentionalEstimate) {
                 throw new ApiError(
                     httpStatus.BAD_REQUEST,
                     'Estimate series cannot be used for Tax Invoice creation. Please select a valid Tax Invoice series.'
                 );
             }
         }
+
+        // HARD GUARD: Validate series & Tax Invoice hardening before allocating invoice number.
+        const seriesCheck = validateSalesInvoiceHardening({
+            linkedSoId,
+            body: { ...body, creationRoute: body.creationRoute || creationAudit.creationRoute },
+            headers: req.headers || {},
+            idempotencyKey: idemKey,
+            seriesDoc,
+            isEstimateCreate,
+        });
+        if (!seriesCheck.ok) {
+            throw new ApiError(seriesCheck.status || httpStatus.BAD_REQUEST, seriesCheck.message);
+        }
+
         const createPerm = isEstimateCreate ? 'sales.internal_sales.add' : 'sales.sales_invoices.add';
         if (!checkUserPermission(req.user, createPerm)) {
             throw new ApiError(httpStatus.FORBIDDEN, `Permission denied: ${createPerm} required`);
+        }
+
+        if (!invoiceNumber && body.seriesId && seriesDoc) {
+            const numbering = await getNextNumberFromSeries(SalesInvoice, body.seriesId, fy, session);
+            if (numbering) {
+                sequenceNumber = numbering.sequenceNumber;
+                displayInvoiceNumber = numbering.displayInvoiceNumber;
+                invoiceNumber = displayInvoiceNumber; // Sync for module compatibility
+            }
         }
         
         if (!invoiceNumber) {
@@ -328,6 +326,14 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
             displayInvoiceNumber = invoiceNumber;
         }
         
+        const confirmedAt = new Date();
+        const confirmationChannel = String(
+            body.confirmationChannel || (body.invoiceConfirmation === true ? 'WEB_FINAL_CONFIRMATION' : '')
+        ).trim().slice(0, 80);
+        const resolvedDocumentKind = String(
+            body.documentKind || (isEstimateCreate ? 'estimate' : 'tax_invoice')
+        ).trim();
+
         const invData = {
             ...body,
             soId: linkedSoId || body.soId || null,
@@ -346,6 +352,14 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
             requestId: creationAudit.requestId,
             createdFromUserAgent: creationAudit.createdFromUserAgent,
             createdFromIp: creationAudit.createdFromIp,
+            confirmedBy: req.user.id,
+            confirmedAt,
+            confirmationChannel,
+            documentKind: resolvedDocumentKind,
+            explicitInvoiceCreate: body.explicitInvoiceCreate === true,
+            invoiceConfirmation: body.invoiceConfirmation === true,
+            clientIp: creationAudit.clientIp,
+            userAgent: creationAudit.userAgent,
             status: body.status || 'Confirmed',
             paymentStatus: 'Unpaid',
             numberLocked: body.status === 'Confirmed', // Auto-lock if confirmed
@@ -701,9 +715,16 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
                 creationSource: invoice.creationSource || creationAudit.creationSource,
                 creationRoute: invoice.creationRoute || creationAudit.creationRoute,
                 createdByName: invoice.createdByName || creationAudit.createdByName,
+                confirmedBy: invoice.confirmedBy || req.user.id,
+                confirmedAt: invoice.confirmedAt || confirmedAt,
+                confirmationChannel: invoice.confirmationChannel || confirmationChannel,
+                documentKind: invoice.documentKind || resolvedDocumentKind,
+                explicitInvoiceCreate: invoice.explicitInvoiceCreate,
+                invoiceConfirmation: invoice.invoiceConfirmation,
+                clientIp: invoice.clientIp || creationAudit.clientIp,
             },
-            ipAddress: req.ip,
-            userAgent: req.headers?.['user-agent'],
+            ipAddress: creationAudit.clientIp || extractClientIp(req),
+            userAgent: creationAudit.userAgent || extractUserAgent(req),
         }], { session });
 
         await session.commitTransaction();
@@ -727,6 +748,12 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
             idempotencyKey: idemKey || '',
             details: {
                 creationRoute: invoice.creationRoute || creationAudit.creationRoute,
+                confirmedBy: String(invoice.confirmedBy || req.user.id || ''),
+                confirmedAt: (invoice.confirmedAt || confirmedAt).toISOString(),
+                confirmationChannel: invoice.confirmationChannel || confirmationChannel,
+                documentKind: invoice.documentKind || resolvedDocumentKind,
+                explicitInvoiceCreate: invoice.explicitInvoiceCreate === true,
+                invoiceConfirmation: invoice.invoiceConfirmation === true,
             },
         });
         if (invoice.soId) {
@@ -1326,8 +1353,8 @@ export const deleteSalesInvoice = asyncHandler(async (req, res) => {
                 ? `DELETED Estimate ${invoiceNo}. Later Estimate numbers remain unchanged; numbering gap allowed. Reason: ${deleteReason}.`
                 : `DELETED Sales Invoice ${invoiceNo}. Reason: ${deleteReason}. NUMBER FREED FOR REUSE WHEN LATEST.`,
             details: auditDetails,
-            ipAddress: req.ip,
-            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req),
+            userAgent: extractUserAgent(req),
         }], { session });
 
         if (inv.soId) {

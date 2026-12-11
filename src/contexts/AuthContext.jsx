@@ -55,7 +55,7 @@ export const AuthProvider = ({ children }) => {
             setUser(userData);
             setToken(newToken);
 
-            return { success: true };
+            return { success: true, forcePasswordChange: Boolean(userData?.forcePasswordChange) };
         } catch (error) {
             console.error("Login error:", error);
             const onRender =
@@ -135,6 +135,18 @@ export const AuthProvider = ({ children }) => {
         }
     }, [user, token]);
 
+    // Update user profile + fresh token after mandatory password change
+    const completeForcePasswordChange = useCallback((updatedUser, newToken) => {
+        if (!updatedUser) return;
+        setUser(updatedUser);
+        if (newToken) {
+            setToken(newToken);
+            saveAuthData(updatedUser, newToken);
+        } else if (token) {
+            saveAuthData(updatedUser, token);
+        }
+    }, [token]);
+
     const value = {
         user,
         token,
@@ -142,6 +154,7 @@ export const AuthProvider = ({ children }) => {
         login,
         logout,
         updateUserProfile,
+        completeForcePasswordChange,
         hasPermission,
         hasRole,
         isAuthenticated

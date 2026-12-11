@@ -15,6 +15,7 @@ import { scanEntryApi } from '@/services/scanEntryApi';
 import gridStyles from '@/features/sales/styles/salesOrderItemGrid.module.scss';
 import api from '@/services/api';
 import GstinStatusWarningModal from '@/features/sales/components/GstinStatusWarningModal';
+import FinalTaxInvoiceConfirmModal from '@/features/sales/components/FinalTaxInvoiceConfirmModal';
 import { useAuth } from '@/hooks/useAuth';
 import { lookupCustomerPrice } from '@/features/sales/customerPriceList/lookupCustomerPrice';
 import CustomerPriceSuggestionPanel from '@/features/sales/customerPriceList/CustomerPriceSuggestionPanel';
@@ -176,6 +177,7 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
     const soId = searchParams.get('soId') || searchParams.get('sold');
     const [saving, setSaving] = useState(false);
     const [checkingCreate, setCheckingCreate] = useState(false);
+    const [showFinalConfirmModal, setShowFinalConfirmModal] = useState(false);
     const [gstWarning, setGstWarning] = useState(null);
     const [gstSnapshot, setGstSnapshot] = useState(null);
     const [gstBusy, setGstBusy] = useState(false);
@@ -736,19 +738,19 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
         }
     };
 
-    const handleSubmit = async () => {
+    /**
+     * Step 1: Validate form & GSTIN status, then open the mandatory Final Confirmation Modal.
+     * NEVER directly calls POST /api/v1/sales-invoices.
+     */
+    const handleOpenFinalConfirm = async () => {
         if (submitLockRef.current || saving || checkingCreate) return;
         if (createdInvoiceIdRef.current) {
             toast.error('This invoice was already created. Open the invoice instead of creating another.');
             navigate(PATHS.SALES.INVOICE_DETAIL(createdInvoiceIdRef.current), { replace: true });
             return;
         }
-        submitLockRef.current = true;
-        setSaving(true);
 
         if (!form.seriesId) {
-            submitLockRef.current = false;
-            setSaving(false);
             return toast.error(
                 isEstimateForm
                     ? '⚠️ Please select an Estimate series. The estimate number is generated from the selected series.'
@@ -762,27 +764,19 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
         // Tax Invoice: never submit a stale/hidden Estimate seriesId that is not in the Tax Invoice dropdown.
         if (!isEstimateForm) {
             if (!seriesInDropdown || isEstimate) {
-                submitLockRef.current = false;
-                setSaving(false);
                 return toast.error(
                     'Please select a valid Tax Invoice series. Estimate series cannot be used for Tax Invoice creation.'
                 );
             }
         }
         if (isEstimate && form.gstApplicable === true) {
-            submitLockRef.current = false;
-            setSaving(false);
             return toast.error('Estimate document is non-GST document and cannot be included in GSTR-1 or GSTR-3B. Please disable GST or use a Tax Invoice series.');
         }
 
         if (!form.customerName) {
-            submitLockRef.current = false;
-            setSaving(false);
             return toast.error('Customer name is required');
         }
         if (form.items.some(i => !i.itemName || !i.qty || !i.rate)) {
-            submitLockRef.current = false;
-            setSaving(false);
             return toast.error('All items need name, qty, and rate');
         }
 
@@ -794,11 +788,29 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
             if (res && (res.statusOnTransactionDate === 'Cancelled' || res.requiresUserConfirmation) && !overridden && !confirmedB2c) {
                 pendingSubmitRef.current = true;
                 setGstWarning({ ...res, invoiceDate: form.invoiceDate });
-                submitLockRef.current = false;
-                setSaving(false);
                 return;
             }
         }
+
+        setShowFinalConfirmModal(true);
+    };
+
+    /**
+     * Step 2: Called ONLY after user ticks confirmation checkbox and clicks
+     * CONFIRM CREATE TAX INVOICE inside FinalTaxInvoiceConfirmModal.
+     */
+    const handleSubmit = async () => {
+        if (submitLockRef.current || saving || checkingCreate) return;
+        if (createdInvoiceIdRef.current) {
+            toast.error('This invoice was already created. Open the invoice instead of creating another.');
+            navigate(PATHS.SALES.INVOICE_DETAIL(createdInvoiceIdRef.current), { replace: true });
+            return;
+        }
+        submitLockRef.current = true;
+        setSaving(true);
+
+        const selectedSeries = seriesList.find((s) => String(s._id) === String(form.seriesId));
+        const isEstimate = isEstimateSeriesDoc(selectedSeries);
 
         try {
             const requestId = requestIdRef.current;
@@ -817,8 +829,10 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 sourceDocumentNumber: form.soNumber || '',
                 idempotencyKey: idempotencyKeyRef.current,
                 requestId,
-                // RULE C: backend rejects SO-linked create without this explicit intent flag
+                // RULE C + FINAL CONFIRMATION: backend requires both flags for SO-linked Tax Invoice create
                 explicitInvoiceCreate: true,
+                invoiceConfirmation: true,
+                confirmationChannel: 'WEB_FINAL_CONFIRMATION',
                 items: processedItems.map(i => {
                     const itemGstRate = gstApplicable ? (Number(i.gstRate) || 18) : 0;
                     return {
@@ -884,6 +898,7 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 toast(msg, { icon: '⚠️', duration: 8000 });
             }
             const createdByName = inv?.createdByName || user?.name || user?.username || '';
+            setShowFinalConfirmModal(false);
             toast.success(formatInvoiceCreatedToast(inv?.invoiceNumber || inv?.displayInvoiceNumber, createdByName), { duration: 6000 });
 
             // E-Way Bill reminder: prompt only for GST tax invoices above the threshold.
@@ -933,6 +948,7 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
             submitLockRef.current = false;
             setSaving(false);
             setCheckingCreate(false);
+            setShowFinalConfirmModal(false);
         }
     };
 
@@ -970,12 +986,14 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                                 <input type="file" accept=".pdf,image/*" onChange={onUploadSalesScan} style={{ display: 'none' }} disabled={uploadingScan} />
                             </label>
                         )}
-                        <button onClick={() => { if (window.confirm('Discard changes?')) navigate(-1); }} style={{ padding: '8px 16px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer', fontWeight: 600, color: '#374151', fontSize: 13 }}>Cancel</button>
-                        <button type="button" onClick={handleSubmit} disabled={saving || checkingCreate} style={{ padding: '8px 20px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 7, cursor: (saving || checkingCreate) ? 'wait' : 'pointer', fontWeight: 700, fontSize: 13 }}>
+                        <button type="button" onClick={() => { if (window.confirm('Discard changes?')) navigate(-1); }} style={{ padding: '8px 16px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer', fontWeight: 600, color: '#374151', fontSize: 13 }}>Cancel</button>
+                        <button type="button" onClick={handleOpenFinalConfirm} disabled={saving || checkingCreate} style={{ padding: '8px 20px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 7, cursor: (saving || checkingCreate) ? 'wait' : 'pointer', fontWeight: 700, fontSize: 13 }}>
                             {checkingCreate
                                 ? 'Checking whether the invoice was created...'
                                 : saving
                                 ? 'Creating Invoice...'
+                                : isEstimateForm
+                                ? '✓ Create Estimate'
                                 : (soId ? 'Create Tax Invoice' : '✓ Create Invoice')}
                         </button>
                     </div>
@@ -1271,7 +1289,7 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                     setGstWarning(null);
                     if (pendingSubmitRef.current) {
                         pendingSubmitRef.current = false;
-                        setTimeout(() => handleSubmit(), 0);
+                        setTimeout(() => setShowFinalConfirmModal(true), 0);
                     }
                 }}
                 onEnterAnotherGstin={() => {
@@ -1298,13 +1316,39 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                     setGstWarning(null);
                     if (pendingSubmitRef.current) {
                         pendingSubmitRef.current = false;
-                        setTimeout(() => handleSubmit(), 0);
+                        setTimeout(() => setShowFinalConfirmModal(true), 0);
                     }
                 }}
                 onCancel={() => {
                     pendingSubmitRef.current = false;
                     setGstWarning(null);
                 }}
+            />
+            <FinalTaxInvoiceConfirmModal
+                open={showFinalConfirmModal}
+                isEstimate={isEstimateForm}
+                submitting={saving}
+                checkingCreate={checkingCreate}
+                summary={(() => {
+                    const selSeries = seriesList.find((s) => String(s._id) === String(form.seriesId));
+                    const seriesLabel = selSeries
+                        ? `${selSeries.seriesName}${selSeries.prefix ? ` (${selSeries.prefix})` : ''}`
+                        : '';
+                    return {
+                        customerName: form.customerName,
+                        soNumber: form.soNumber,
+                        seriesLabel,
+                        taxableAmount: totalTaxable,
+                        gstAmount: totalGst,
+                        gstApplicable: isEstimateForm ? false : gstApplicable,
+                        freightAmount: freight,
+                        grandTotal: roundedTotal,
+                    };
+                })()}
+                onCancel={() => {
+                    if (!saving && !checkingCreate) setShowFinalConfirmModal(false);
+                }}
+                onConfirm={handleSubmit}
             />
         </div>
     );

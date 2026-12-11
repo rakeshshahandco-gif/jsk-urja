@@ -27,8 +27,27 @@ export const authService = {
 
     // Logout
     logout: async () => {
-        clearAuthData();
-        // Optional: Call backend logout if you implement a blacklist
+        try {
+            await api.post('/auth/logout');
+        } catch {
+            /* ignore network/401 errors on logout */
+        } finally {
+            clearAuthData();
+        }
+    },
+
+    // Change own password (used for mandatory forcePasswordChange and voluntary changes)
+    changePassword: async ({ currentPassword, newPassword, confirmPassword }) => {
+        const { data } = await api.post('/auth/change-password', {
+            currentPassword,
+            newPassword,
+            confirmPassword,
+        });
+        if (data?.success && data?.data?.token) {
+            const { token, ...userData } = data.data;
+            saveAuthData(userData, token);
+        }
+        return data;
     },
 
     // Update Notification Settings

@@ -1,14 +1,18 @@
+import bcrypt from 'bcryptjs';
 import { User } from '../models/user.model.js';
+import { AuditLog } from '../models/auditLog.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { syncPermissionsWithRegistry } from '../utils/permission.utils.js';
 import { UserActivityLog } from '../models/userActivityLog.model.js';
+import { extractClientIp, extractUserAgent } from '../utils/clientIp.util.js';
+import { validateStrongPassword, sanitizeSecurityAuditMeta } from '../utils/passwordPolicy.util.js';
 import jwt from 'jsonwebtoken';
 
-// roleName embedded in JWT so subscription middleware can identify superadmin without DB lookup
-export const generateToken = (id, roleName = '') => {
-    return jwt.sign({ id, roleName }, process.env.JWT_SECRET || 'secret123', {
+// roleName + tokenVersion (tv) embedded in JWT for subscription middleware and session invalidation
+export const generateToken = (id, roleName = '', tokenVersion = 0) => {
+    return jwt.sign({ id, roleName, tv: Number(tokenVersion) || 0 }, process.env.JWT_SECRET || 'secret123', {
         expiresIn: '30d'
     });
 };
@@ -22,8 +26,8 @@ export const logActivity = async ({ userId, companyId, username, action, module 
             action,
             module,
             description,
-            ipAddress: req?.ip || req?.headers?.['x-forwarded-for'] || '',
-            userAgent: req?.headers?.['user-agent'] || '',
+            ipAddress: extractClientIp(req),
+            userAgent: extractUserAgent(req),
         });
     } catch (_) {
         // non-blocking — never crash main flow
@@ -58,7 +62,7 @@ export const register = asyncHandler(async (req, res) => {
                 email: user.email,
                 role: user.role,
                 permissions: user.permissions,
-                token: generateToken(user._id)
+                token: generateToken(user._id, user.roleName || '', user.tokenVersion || 0)
             }, 'User registered successfully')
         );
     } else {
@@ -142,7 +146,7 @@ export const login = asyncHandler(async (req, res) => {
     res.status(200).json(
         new ApiResponse(200, {
             ...finalUserData,
-            token: generateToken(user._id, roleName)
+            token: generateToken(user._id, roleName, populatedUser.tokenVersion || 0)
         }, 'Login successful')
     );
 });
@@ -195,4 +199,125 @@ export const updateNotificationSettings = asyncHandler(async (req, res) => {
     res.status(200).json(
         new ApiResponse(200, user.notificationPreferences, 'Notification preferences updated')
     );
+});
+
+/**
+ * Authenticated user changes their own password (used for mandatory forcePasswordChange and voluntary changes).
+ * Requires current password, validates strong new password, clears forcePasswordChange,
+ * updates passwordChangedAt, increments tokenVersion, and issues a fresh JWT.
+ */
+export const changeOwnPassword = asyncHandler(async (req, res) => {
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+        throw new ApiError(400, 'Current password is required.');
+    }
+    if (typeof newPassword !== 'string' || !newPassword) {
+        throw new ApiError(400, 'New password is required.');
+    }
+    if (typeof confirmPassword !== 'string' || newPassword !== confirmPassword) {
+        throw new ApiError(400, 'New password and confirm password do not match.');
+    }
+
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user) {
+        throw new ApiError(404, 'User not found');
+    }
+
+    const isCurrentValid = await user.comparePassword(currentPassword, user.password);
+    if (!isCurrentValid) {
+        throw new ApiError(401, 'Current password is incorrect.');
+    }
+
+    const strength = validateStrongPassword(newPassword, {
+        username: user.username,
+        currentPassword,
+    });
+    if (!strength.ok) {
+        throw new ApiError(400, strength.message);
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    const now = new Date();
+
+    const updated = await User.findByIdAndUpdate(
+        user._id,
+        {
+            $set: {
+                password: hashedPassword,
+                forcePasswordChange: false,
+                passwordChangedAt: now,
+            },
+            $inc: { tokenVersion: 1 },
+        },
+        { new: true }
+    ).populate('role', 'name');
+
+    const ipAddress = extractClientIp(req);
+    const userAgent = extractUserAgent(req);
+    const auditMeta = sanitizeSecurityAuditMeta({
+        event: 'USER_PASSWORD_CHANGED',
+        targetUserId: String(user._id),
+        targetUsername: user.username,
+        timestamp: now.toISOString(),
+        requestId: req.headers?.['x-request-id'] || '',
+        ipAddress,
+        userAgent,
+    });
+
+    await UserActivityLog.create({
+        userId: user._id,
+        companyId: req.companyId || null,
+        username: user.username,
+        action: 'USER_PASSWORD_CHANGED',
+        module: 'auth',
+        entityType: 'User',
+        entityId: user._id,
+        description: `User ${user.username} changed their password`,
+        ipAddress,
+        userAgent,
+        meta: auditMeta,
+    }).catch(() => {});
+
+    await AuditLog.create({
+        user: user._id,
+        action: 'OTHER',
+        module: 'Auth',
+        resourceId: user._id,
+        description: `USER_PASSWORD_CHANGED: ${user.username} updated password`,
+        details: auditMeta,
+        ipAddress,
+        userAgent,
+    }).catch(() => {});
+
+    const userData = updated.toObject();
+    delete userData.password;
+    const roleName = userData.roleName || updated.role?.name || '';
+    const isFullAccess = roleName.toLowerCase().includes('admin') || Boolean(updated.role?.isSystemRole);
+    if (userData.role) {
+        userData.role.permissions = syncPermissionsWithRegistry(userData.role.permissions || {}, isFullAccess);
+    }
+    userData.additionalPermissions = syncPermissionsWithRegistry(userData.additionalPermissions || {}, false);
+
+    const freshToken = generateToken(updated._id, roleName, updated.tokenVersion || 0);
+
+    res.status(200).json(
+        new ApiResponse(
+            200,
+            { ...userData, token: freshToken },
+            'Password updated successfully. Your session has been refreshed.'
+        )
+    );
+});
+
+export const logout = asyncHandler(async (req, res) => {
+    logActivity({
+        userId: req.user._id,
+        companyId: req.companyId || null,
+        username: req.user.username,
+        action: 'logout',
+        description: 'User logged out',
+        req,
+    });
+    res.status(200).json(new ApiResponse(200, { loggedOut: true }, 'Logged out successfully'));
 });

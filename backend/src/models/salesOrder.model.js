@@ -81,6 +81,10 @@ const salesOrderSchema = new mongoose.Schema({
     paymentType: { type: String, /* enum: ['Cash', 'Credit'], */ default: 'Credit' },
     creditPeriod: { type: Number, default: 0 },
     status: { type: String, default: 'Draft' },
+    submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    submittedAt: { type: Date, default: null },
+    /** Prior lifecycle status captured at cancellation so restore returns to Draft or Confirmed accurately. */
+    statusBeforeCancel: { type: String, default: '' },
 
     // Linked docs
     productionSheetId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionSheet', default: null },

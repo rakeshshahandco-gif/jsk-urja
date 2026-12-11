@@ -7,7 +7,8 @@ import { BrandedLoader } from '@/components/ui/BrandedLoading/BrandedLoader';
 export const ProtectedRoute = ({
     children,
     requireRole = null,
-    requirePermission = null
+    requirePermission = null,
+    allowForcePasswordChange = false,
 }) => {
     const { user, loading, isAuthenticated, hasRole, hasPermission } = useAuth();
 
@@ -30,6 +31,11 @@ export const ProtectedRoute = ({
     // Redirect to login if not authenticated
     if (!isAuthenticated()) {
         return <Navigate to="/login" replace />;
+    }
+
+    // Mandatory password change gate — blocks CRM access until user sets a private password
+    if (user?.forcePasswordChange === true && !allowForcePasswordChange) {
+        return <Navigate to="/change-password" replace />;
     }
 
     // Superadmin Bypass

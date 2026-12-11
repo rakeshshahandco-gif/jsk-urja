@@ -4,6 +4,8 @@ const ACTIONS = [
     'login', 'logout', 'create', 'update', 'delete',
     'view', 'export', 'import', 'backup', 'restore',
     'impersonate', 'permission_change',
+    'USER_PASSWORD_RESET', 'USER_SESSIONS_INVALIDATED',
+    'USER_ALL_SESSIONS_INVALIDATED', 'USER_PASSWORD_CHANGED',
 ];
 
 const userActivityLogSchema = new mongoose.Schema(

@@ -44,5 +44,20 @@ export const userService = {
     getDepartments: async () => {
         const { data } = await api.get('/users/departments');
         return data;
-    }
+    },
+
+    resetUserPassword: async (id, payload) => {
+        const { data } = await api.post(`/users/${id}/reset-password`, payload);
+        return data;
+    },
+
+    invalidateUserSessions: async (id) => {
+        const { data } = await api.post(`/users/${id}/invalidate-sessions`);
+        return data;
+    },
+
+    invalidateAllSessions: async () => {
+        const { data } = await api.post('/users/invalidate-all-sessions');
+        return data;
+    },
 };

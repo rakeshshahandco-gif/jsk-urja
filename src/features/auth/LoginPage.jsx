@@ -67,7 +67,7 @@ export const LoginPage = () => {
         setLoading(false);
 
         if (result.success) {
-            navigate('/');
+            navigate(result.forcePasswordChange ? '/change-password' : '/');
         } else {
             setError(result.error || 'Login failed. Please try again.');
         }
