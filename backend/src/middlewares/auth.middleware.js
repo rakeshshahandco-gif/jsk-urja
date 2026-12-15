@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { User } from '../models/user.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { isJwtSessionValid } from '../utils/sessionValidity.util.js';
 
 export const protect = asyncHandler(async (req, res, next) => {
     let token;
@@ -28,8 +29,13 @@ export const protect = asyncHandler(async (req, res, next) => {
                 throw new ApiError(403, 'User account is deactivated');
             }
 
+            if (!isJwtSessionValid(decoded, req.user)) {
+                throw new ApiError(401, 'Session expired or invalidated. Please log in again.');
+            }
+
             next();
         } catch (error) {
+            if (error instanceof ApiError) throw error;
             console.error(error);
             throw new ApiError(401, 'Not authorized, token failed');
         }

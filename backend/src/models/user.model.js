@@ -76,6 +76,16 @@ const userSchema = new mongoose.Schema({
         type: Number,
         default: 90
     },
+    /** Incremented on password change to reject prior JWTs. */
+    tokenVersion: {
+        type: Number,
+        default: 0,
+    },
+    /** Timestamp of last password change; tokens issued earlier are rejected. */
+    passwordChangedAt: {
+        type: Date,
+        default: null,
+    },
     dataScope: {
         type: String,
         enum: ['All', 'Own', 'Department', 'Assigned'],
