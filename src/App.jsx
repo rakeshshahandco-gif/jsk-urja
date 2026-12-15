@@ -832,8 +832,8 @@ const AppLayout = () => {
                         <Route path={PATHS.SALES.CREATION_AUDIT} element={<ProtectedRoute requireRole="admin"><SalesInvoiceCreationAuditPage /></ProtectedRoute>} />
                         <Route path={PATHS.SALES.DOCUMENT_AUDIT} element={<ProtectedRoute requireRole="admin"><SalesDocumentAuditPage /></ProtectedRoute>} />
                         <Route path="/sales/invoices/:id" element={<ProtectedRoute requirePermission="sales"><SalesInvoiceDetailPage /></ProtectedRoute>} />
-                        <Route path={PATHS.SALES.ESTIMATES} element={<ProtectedRoute requirePermission="sales"><SalesInvoiceListPage listMode="estimate" /></ProtectedRoute>} />
-                        <Route path={PATHS.SALES.NEW_ESTIMATE} element={<ProtectedRoute requirePermission="sales"><SalesInvoiceFormPage listMode="estimate" /></ProtectedRoute>} />
+                        <Route path={PATHS.SALES.ESTIMATES} element={<ProtectedRoute requirePermission="sales.internal_sales.view"><SalesInvoiceListPage listMode="estimate" /></ProtectedRoute>} />
+                        <Route path={PATHS.SALES.NEW_ESTIMATE} element={<ProtectedRoute requirePermission="sales.internal_sales.add"><SalesInvoiceFormPage listMode="estimate" /></ProtectedRoute>} />
                         <Route path={PATHS.ACCOUNTS.CREDIT_NOTES} element={<ProtectedRoute requirePermission="accounts.credit_notes.view || sales.sales_invoices.view"><CreditNoteListPage /></ProtectedRoute>} />
                         <Route path={PATHS.ACCOUNTS.DEBIT_NOTES} element={<ProtectedRoute requirePermission="accounts.debit_notes.view || sales.sales_invoices.view"><DebitNoteListPage /></ProtectedRoute>} />
                         <Route path={PATHS.ACCOUNTS.CREDIT_NOTE_DETAIL_PATTERN} element={<ProtectedRoute requirePermission="accounts.credit_notes.view || sales.sales_invoices.view"><CreditDebitNoteDetailPage /></ProtectedRoute>} />

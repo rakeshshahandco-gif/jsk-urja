@@ -788,6 +788,24 @@ export const getSalesInvoices = asyncHandler(async (req, res) => {
         });
     }
 
+    // Sales Invoice list: keep Credit/Debit Note / Delivery Challan out of this module's listing
+    // (they have dedicated routes). Does not affect Estimate series visibility.
+    if (req.query.excludeNoteDocs === 'true') {
+        const noteSeriesIds = await InvoiceSeries.find({
+            documentType: { $in: ['Credit Note', 'Debit Note', 'Delivery Challan'] },
+        }).distinct('_id');
+        if (noteSeriesIds.length) {
+            filter.$and = filter.$and || [];
+            filter.$and.push({
+                $or: [
+                    { seriesId: { $nin: noteSeriesIds } },
+                    { seriesId: null },
+                    { seriesId: { $exists: false } },
+                ],
+            });
+        }
+    }
+
     if (search) {
         filter.$and = filter.$and || [];
         filter.$and.push({

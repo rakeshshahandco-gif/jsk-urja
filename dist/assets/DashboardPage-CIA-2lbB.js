@@ -1,0 +1,1 @@
+import{j as e}from"./index-A4CRZEY4.js";import o from"./ModuleHomePage-BOFdxP1m.js";const s=()=>e.jsxDEV(o,{moduleName:"dashboard",title:"Home",subtitle:"Your Global Shortcuts"},void 0,!1,{fileName:"D:/JSK-ARCHIVE/CRM-OLD-RELEASES/JSK-ESTIMATE-LIST-VIS-2026-12-15/src/features/dashboard/DashboardPage.jsx",lineNumber:5,columnNumber:12},void 0);export{s as default};

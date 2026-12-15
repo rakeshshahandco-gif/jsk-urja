@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getSalesInvoices, restoreSalesInvoice, getInvoiceSeries } from '@/services/salesApi';
 import { deleteSalesInvoice } from '@/services/salesApi';
@@ -43,6 +43,16 @@ function isEstimateSeries(s) {
     return s?.isEstimate === true || s?.documentType === 'Estimate';
 }
 
+/** Series that belong to other modules — never offer in Sales Invoice / Estimate list Series dropdown. */
+function isSeparateModuleSeries(s) {
+    const dt = String(s?.documentType || '');
+    return dt === 'Credit Note' || dt === 'Debit Note' || dt === 'Delivery Challan';
+}
+
+function isTaxInvoiceSeries(s) {
+    return !isEstimateSeries(s) && !isSeparateModuleSeries(s);
+}
+
 export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
     const isEstimateList = listMode === 'estimate';
     const navigate = useNavigate();
@@ -51,7 +61,6 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
     const isAdmin = hasRole('admin') || hasRole('superadmin');
     const canDeleteInvoice = isAdmin || hasPermission('sales.sales_invoices.delete');
     const canDeleteEstimate = isAdmin || hasPermission('sales.internal_sales.delete');
-    const canDeleteRow = isEstimateList ? canDeleteEstimate : canDeleteInvoice;
     const { selectedCompany, loading: companyLoading } = useCompany();
     const [invoices, setInvoices] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -70,11 +79,27 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
         search: '',
         payFilter: '',
         seriesFilter: '',
+        // Listing-only: All | tax_invoice | estimate (create form series protection unchanged)
+        documentTypeFilter: 'all',
         viewMode: 'all'
     });
     
-    const { search, payFilter, seriesFilter, viewMode } = filters;
+    const { search, payFilter, seriesFilter, viewMode, documentTypeFilter: rawDocType } = filters;
+    const documentTypeFilter = isEstimateList
+        ? 'estimate'
+        : (rawDocType === 'tax_invoice' || rawDocType === 'estimate' ? rawDocType : 'all');
+    const showingEstimates = isEstimateList || documentTypeFilter === 'estimate';
     const debouncedSearch = useDebounce(search, 350);
+
+    // Stale persisted series IDs (e.g. from a previous DB restore) are not in seriesOptions.
+    // HTML <select> then visually shows "All Series" while React state still holds the old id,
+    // so the API kept receiving series=<staleId> and returned total=0.
+    const effectiveSeriesFilter = useMemo(() => {
+        const raw = seriesFilter == null ? '' : String(seriesFilter).trim();
+        if (!raw) return '';
+        if (!seriesOptions.some((s) => String(s._id) === raw)) return '';
+        return raw;
+    }, [seriesFilter, seriesOptions]);
 
     const load = useCallback(() => {
         if (companyLoading) return;
@@ -95,12 +120,19 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
         setLoading(true);
         setLoadError(null);
 
+        const useEstimateOnly = isEstimateList || documentTypeFilter === 'estimate';
+        const useExcludeEstimates = !isEstimateList && documentTypeFilter === 'tax_invoice';
+
         getSalesInvoices({
             search: debouncedSearch,
             paymentStatus: payFilter,
-            series: seriesFilter || undefined,
+            // All Series / invalid-stale series → omit param entirely (never send leftover id)
+            series: effectiveSeriesFilter || undefined,
             view: viewMode,
-            estimateOnly: isEstimateList ? 'true' : undefined,
+            estimateOnly: useEstimateOnly ? 'true' : undefined,
+            excludeEstimates: useExcludeEstimates ? 'true' : undefined,
+            // Keep Credit Note / Debit Note / Delivery Challan on their dedicated modules
+            excludeNoteDocs: isEstimateList ? undefined : 'true',
             limit: 100,
         })
             .then((data) => {
@@ -123,18 +155,33 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                 if (seq !== loadSeqRef.current) return;
                 setLoading(false);
             });
-    }, [debouncedSearch, payFilter, seriesFilter, viewMode, selectedCompany?._id, companyLoading]);
+    }, [debouncedSearch, payFilter, effectiveSeriesFilter, viewMode, selectedCompany?._id, companyLoading, isEstimateList, documentTypeFilter]);
 
     useEffect(() => {
         getInvoiceSeries()
             .then((data) => {
                 const list = data || [];
-                setSeriesOptions(
-                    isEstimateList ? list.filter(isEstimateSeries) : list.filter((s) => !isEstimateSeries(s))
-                );
+                if (isEstimateList || documentTypeFilter === 'estimate') {
+                    setSeriesOptions(list.filter(isEstimateSeries));
+                } else if (documentTypeFilter === 'tax_invoice') {
+                    setSeriesOptions(list.filter(isTaxInvoiceSeries));
+                } else {
+                    // All: Tax Invoice + Estimate (never Credit Note / Debit Note / Challan)
+                    setSeriesOptions(list.filter((s) => !isSeparateModuleSeries(s)));
+                }
             })
             .catch(() => { });
-    }, [isEstimateList]);
+    }, [isEstimateList, documentTypeFilter]);
+
+    // Persistently clear stale seriesFilter once options are known (keeps dropdown + localStorage honest)
+    useEffect(() => {
+        if (!seriesFilter) return;
+        if (seriesOptions.length === 0) return;
+        const raw = String(seriesFilter).trim();
+        if (!seriesOptions.some((s) => String(s._id) === raw)) {
+            setFilter('seriesFilter', '');
+        }
+    }, [seriesFilter, seriesOptions, setFilter]);
 
     useEffect(() => {
         if (companyLoading) {
@@ -153,17 +200,21 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
 
     const fmt = (d) => d ? new Date(d).toLocaleDateString('en-IN') : '—';
 
+    const rowIsEstimate = (inv) => isEstimateSeries(inv?.seriesId);
+    const canDeleteRow = (inv) => (rowIsEstimate(inv) ? canDeleteEstimate : canDeleteInvoice);
+
     const handleDelete = (e, inv) => {
         e.stopPropagation();
-        if (!canDeleteRow) {
+        const asEstimate = rowIsEstimate(inv) || showingEstimates;
+        if (!canDeleteRow(inv)) {
             return toast.error(
-                isEstimateList
+                asEstimate
                     ? 'You do not have permission to delete estimates (sales.internal_sales.delete).'
                     : 'You do not have permission to delete invoices',
             );
         }
         if (inv.paidAmount > 0) return toast.error('Delete Blocked: Payments exist.');
-        if (isEstimateList) {
+        if (asEstimate) {
             setDeleteTarget(inv);
             return;
         }
@@ -174,6 +225,11 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
         deleteSalesInvoice(inv._id, { reason })
             .then(() => { toast.success('Invoice deleted and number freed.'); load(); })
             .catch((err) => toast.error(err.response?.data?.message || 'Delete failed'));
+    };
+
+    const handleDocumentTypeChange = (value) => {
+        setFilter('documentTypeFilter', value);
+        setFilter('seriesFilter', '');
     };
 
     const handleEstimateDeleteConfirm = async (payload) => {
@@ -256,7 +312,20 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
             <div style={{ display: 'flex', gap: 10, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, padding: '10px 14px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                 <input placeholder="Search invoice / customer..." value={search} onChange={e => setFilter('search', e.target.value)}
                     style={{ padding: '7px 12px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 7, color: '#374151', fontSize: 13, outline: 'none', width: 260 }} />
-                <select value={seriesFilter} onChange={e => setFilter('seriesFilter', e.target.value)}
+                {!isEstimateList && (
+                    <select
+                        value={documentTypeFilter}
+                        onChange={(e) => handleDocumentTypeChange(e.target.value)}
+                        aria-label="Document Type"
+                        title="Listing filter only — does not change Tax Invoice create series"
+                        style={{ padding: '7px 12px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 7, color: '#374151', fontSize: 13, outline: 'none', cursor: 'pointer', fontWeight: 600 }}
+                    >
+                        <option value="all">Document Type: All</option>
+                        <option value="tax_invoice">Document Type: Tax Invoice</option>
+                        <option value="estimate">Document Type: Estimate</option>
+                    </select>
+                )}
+                <select value={effectiveSeriesFilter} onChange={e => setFilter('seriesFilter', e.target.value)}
                     style={{ padding: '7px 12px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 7, color: '#374151', fontSize: 13, outline: 'none', cursor: 'pointer' }}>
                     <option value="">All Series</option>
                     {seriesOptions.map(s => <option key={s._id} value={s._id}>{s.seriesName}</option>)}
@@ -311,17 +380,17 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                             {invoices.length === 0 ? (
                                 <tr>
                                     <td colSpan={9} style={{ padding: 40, textAlign: 'center', color: loadError ? '#b91c1c' : '#9ca3af' }}>
-                                        {loadError || `No ${viewMode === 'archived' ? 'archived' : ''} ${isEstimateList ? 'estimates' : 'invoices'} found.`}
+                                        {loadError || `No ${viewMode === 'archived' ? 'archived' : ''} ${showingEstimates ? 'estimates' : 'invoices'} found.`}
                                     </td>
                                 </tr>
                             ) : invoices
                             .filter(inv => {
-                                if (!seriesFilter) return true;
-                                const selectedSrs = seriesOptions.find(s => s._id === seriesFilter);
+                                if (!effectiveSeriesFilter) return true;
+                                const selectedSrs = seriesOptions.find(s => String(s._id) === effectiveSeriesFilter);
                                 if (!selectedSrs) return true;
                                 
                                 // Match by ID
-                                if (inv.seriesId?._id === seriesFilter || inv.seriesId === seriesFilter) return true;
+                                if (String(inv.seriesId?._id || inv.seriesId || '') === effectiveSeriesFilter) return true;
                                 
                                 // Match by deduced series (Fallback for older records)
                                 const deducedSeries = inv.invoiceNumber?.includes('/') ? 'JU/SALES' : 'ESTIMATE';
@@ -374,9 +443,9 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                                                         style={{ padding: '5px 10px', background: '#f1f5f9', color: '#374151', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
                                                         View
                                                     </button>
-                                                    {canDeleteRow && inv.status !== 'Cancelled' && (
+                                                    {canDeleteRow(inv) && inv.status !== 'Cancelled' && (
                                                         <button onClick={(e) => handleDelete(e, inv)}
-                                                            title={isEstimateList ? 'Delete Estimate' : 'Delete Invoice (Latest Only)'}
+                                                            title={rowIsEstimate(inv) || showingEstimates ? 'Delete Estimate' : 'Delete Invoice (Latest Only)'}
                                                             style={{ padding: '5px 10px', background: '#fef2f2', color: '#dc2626', border: '1px solid #fca5a5', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>
                                                             🗑
                                                         </button>

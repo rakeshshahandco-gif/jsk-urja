@@ -108,7 +108,7 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
     // we stop overriding their choice so it never re-opens itself.
     const [isExpanded, setIsExpanded] = useState(
         (isActive && hasChildren)
-        || ((item.id === 'textile-foundation') && hasChildren),
+        || ((item.id === 'textile-foundation' || item.id === 'sales') && hasChildren),
     );
     const userToggledRef = useRef(false);
 
@@ -146,8 +146,9 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
     // legacy expand-on-click behaviour — they are not rendered inside the
     // sidebar tree anyway because of the children-render guard below, but
     // we preserve their handler for any future use.
+    // Sales expands inline so Estimates / Tax Invoices are one click away in the left nav.
     /** Top-level groups that expand inline. Taxation / WhatsApp / Communication / Admin use Module Home hubs. */
-    const inlineTopLevelGroup = item.id === 'textile-foundation';
+    const inlineTopLevelGroup = item.id === 'textile-foundation' || item.id === 'sales';
     const isTopLevelParent = level === 1 && hasChildren && !inlineTopLevelGroup;
     const alwaysShowChildren = inlineTopLevelGroup;
 
