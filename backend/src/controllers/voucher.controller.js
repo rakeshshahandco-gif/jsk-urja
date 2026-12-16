@@ -648,10 +648,15 @@ export const createVoucher = asyncHandler(async (req, res) => {
         } catch (error) {
             await session.abortTransaction();
             lastError = error;
-            // Handle MongoDB Duplicate Key Error (Code 11000)
-            if ((error.code === 11000 || error.message?.includes('E11000')) && retries > 1) {
+            // Handle MongoDB Duplicate Key Error (Code 11000) and transaction write-conflicts
+            // (two simultaneous saves on the same series counter): retry with a fresh number.
+            const isTransientTxn = error.code === 112
+                || error.codeName === 'WriteConflict'
+                || (typeof error.hasErrorLabel === 'function' && error.hasErrorLabel('TransientTransactionError'))
+                || (Array.isArray(error.errorLabels) && error.errorLabels.includes('TransientTransactionError'));
+            if ((error.code === 11000 || error.message?.includes('E11000') || isTransientTxn) && retries > 1) {
                 retries--;
-                console.log(`Duplicate voucher number detected. Retrying... Attempts left: ${retries}`);
+                console.log(`Duplicate voucher number / write conflict detected. Retrying... Attempts left: ${retries}`);
                 continue;
             }
             throw error;
