@@ -103,17 +103,51 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
     const homePath = getModuleHomePath(item);
     const targetPath = item.path || homePath;
 
+    // Sales stays inline-capable (children including Estimates), but is NOT forced open.
+    // Persist only Sales submenu expand preference (whole-sidebar collapse already uses SidebarContext).
+    const SALES_EXPAND_KEY = 'jsk-sidebar-submenu-sales';
+
+    const readSalesExpandPref = () => {
+        try {
+            const saved = localStorage.getItem(SALES_EXPAND_KEY);
+            if (saved === '1') return true;
+            if (saved === '0') return false;
+        } catch { /* ignore */ }
+        return null;
+    };
+
+    const writeSalesExpandPref = (next) => {
+        if (item.id !== 'sales') return;
+        try {
+            localStorage.setItem(SALES_EXPAND_KEY, next ? '1' : '0');
+        } catch { /* ignore */ }
+    };
+
     // Expansion state for nested children. Auto-expand on mount if any
     // descendant matches the current route. After the user manually toggles
     // we stop overriding their choice so it never re-opens itself.
-    const [isExpanded, setIsExpanded] = useState(
-        (isActive && hasChildren)
-        || ((item.id === 'textile-foundation' || item.id === 'sales') && hasChildren),
-    );
+    // Sales: default collapsed unless route is under Sales or user previously expanded it.
+    const [isExpanded, setIsExpanded] = useState(() => {
+        if (isActive && hasChildren) return true;
+        if (item.id === 'textile-foundation' && hasChildren) return true;
+        if (item.id === 'sales' && hasChildren) {
+            const pref = readSalesExpandPref();
+            return pref === true;
+        }
+        return false;
+    });
     const userToggledRef = useRef(false);
 
     useEffect(() => {
-        if (!userToggledRef.current && isActive && hasChildren && !isExpanded) {
+        if (userToggledRef.current) return;
+        if (item.id === 'sales') {
+            // Auto-expand while a Sales child route is active; collapse again when leaving
+            // unless the user explicitly toggled the chevron (pref remembered separately).
+            if (isActive && hasChildren && !isExpanded) setIsExpanded(true);
+            if (!isActive && isExpanded && readSalesExpandPref() !== true) setIsExpanded(false);
+            return;
+        }
+        if (isActive && hasChildren && !isExpanded) {
             setIsExpanded(true);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,6 +160,7 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
         const onExpandRequest = (e) => {
             if (e?.detail?.id === item.id) {
                 setIsExpanded(true);
+                if (item.id === 'sales') writeSalesExpandPref(true);
                 // Bring protected WhatsApp (and other inline groups) into view.
                 requestAnimationFrame(() => {
                     try {
@@ -140,20 +175,18 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
         return () => window.removeEventListener('jsk-sidebar-expand', onExpandRequest);
     }, [item.id, hasChildren]);
 
-    // Original-UI behaviour: top-level parents must NOT expand inline in the
+    // Original-UI behaviour: most top-level parents must NOT expand inline in the
     // sidebar. Clicking them navigates to the module home (rendered as boxes
-    // in the main area on the right). Nested groups (level > 1) keep the
-    // legacy expand-on-click behaviour — they are not rendered inside the
-    // sidebar tree anyway because of the children-render guard below, but
-    // we preserve their handler for any future use.
-    // Sales expands inline so Estimates / Tax Invoices are one click away in the left nav.
+    // in the main area on the right). Sales remains inline-capable so Estimates
+    // stay available via chevron, but the Sales label opens Sales Home.
     /** Top-level groups that expand inline. Taxation / WhatsApp / Communication / Admin use Module Home hubs. */
     const inlineTopLevelGroup = item.id === 'textile-foundation' || item.id === 'sales';
     const isTopLevelParent = level === 1 && hasChildren && !inlineTopLevelGroup;
     const alwaysShowChildren = inlineTopLevelGroup;
+    const salesHomeSplit = item.id === 'sales' && level === 1 && hasChildren;
 
     const handleClick = () => {
-        if (isTopLevelParent) {
+        if (isTopLevelParent || salesHomeSplit) {
             const dest = homePath
                 || item.path
                 || (item.children && item.children.find((c) => c.path)?.path)
@@ -166,13 +199,28 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
         }
         if (hasChildren) {
             userToggledRef.current = true;
-            setIsExpanded((v) => !v);
+            setIsExpanded((v) => {
+                const next = !v;
+                writeSalesExpandPref(next);
+                return next;
+            });
             return;
         }
         if (targetPath && location.pathname !== targetPath) {
             navigate(targetPath);
             closeMobileMenu();
         }
+    };
+
+    const handleChevronClick = (e) => {
+        e.stopPropagation();
+        if (!hasChildren) return;
+        userToggledRef.current = true;
+        setIsExpanded((v) => {
+            const next = !v;
+            writeSalesExpandPref(next);
+            return next;
+        });
     };
 
     return (
@@ -210,7 +258,18 @@ export const SidebarItem = ({ item, collapsed, level = 1 }) => {
                     <span
                         className={styles.arrow}
                         data-jsk-ui-component="sidebar-arrow"
-                        aria-hidden="true"
+                        role={salesHomeSplit ? 'button' : undefined}
+                        tabIndex={salesHomeSplit ? 0 : undefined}
+                        aria-label={salesHomeSplit ? (isExpanded ? 'Collapse Sales menu' : 'Expand Sales menu') : undefined}
+                        aria-expanded={salesHomeSplit ? isExpanded : undefined}
+                        onClick={salesHomeSplit ? handleChevronClick : undefined}
+                        onKeyDown={salesHomeSplit ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleChevronClick(e);
+                            }
+                        } : undefined}
+                        style={salesHomeSplit ? { cursor: 'pointer' } : undefined}
                     >
                         {isExpanded ? (
                             <ChevronDown size={14} strokeWidth={2.4} />
