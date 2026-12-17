@@ -81,6 +81,16 @@ export const updateInvoiceGstDetails = async (id, payload) => {
 export const recordSalesPayment = (id, data) =>
     apiClient.post(`/sales-invoices/${id}/record-payment`, data).then(r => r.data);
 
+// Receive / Settle — front door into the existing Receipt Voucher engine
+export const getInvoiceSettlement = (id) =>
+    apiClient.get(`/sales-invoices/${id}/settlement`).then(r => r.data.data);
+
+export const saveInvoiceSettlement = (id, data) =>
+    apiClient.post(`/sales-invoices/${id}/settlement`, data, { timeout: 60000 }).then(r => r.data.data);
+
+export const setupSettlementLedgers = (kinds) =>
+    apiClient.post('/sales-invoices/settlement-config/ledgers/setup', kinds ? { kinds } : {}).then(r => r.data.data);
+
 export const updateIncentiveStatus = (id, data) =>
     apiClient.post(`/sales-invoices/${id}/incentive-status`, data).then(r => r.data);
 

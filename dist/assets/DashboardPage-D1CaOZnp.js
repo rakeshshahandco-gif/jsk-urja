@@ -1,1 +1,0 @@
-import{j as e}from"./index-CDGyooEz.js";import o from"./ModuleHomePage-PSrsD0B4.js";const s=()=>e.jsxDEV(o,{moduleName:"dashboard",title:"Home",subtitle:"Your Global Shortcuts"},void 0,!1,{fileName:"D:/JSK-ARCHIVE/CRM-OLD-RELEASES/JSK-AUTH-CHANGE-PASSWORD-2026-12-15/src/features/dashboard/DashboardPage.jsx",lineNumber:5,columnNumber:12},void 0);export{s as default};

@@ -10,6 +10,7 @@ import toast from 'react-hot-toast';
 import { Trash2, ScanLine } from 'lucide-react';
 import InvoiceScannerModal from '@/components/invoice/InvoiceScannerModal';
 import SalesInvoiceCancelDeleteModal from './components/SalesInvoiceCancelDeleteModal';
+import ReceiveSettleModal from './components/ReceiveSettleModal';
 import { TableSkeleton } from '@/components/ui/BrandedLoading';
 
 function getInvoiceLoadErrorMessage(err) {
@@ -61,7 +62,14 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
     const isAdmin = hasRole('admin') || hasRole('superadmin');
     const canDeleteInvoice = isAdmin || hasPermission('sales.sales_invoices.delete');
     const canDeleteEstimate = isAdmin || hasPermission('sales.internal_sales.delete');
+    // Receive / Settle: server re-checks every permission (receive / discount / write-off are separate)
+    const canReceiveSettle = isAdmin
+        || hasPermission('sales.sales_invoices.receive_payment')
+        || hasPermission('sales.sales_invoices.settle_discount')
+        || hasPermission('sales.sales_invoices.writeoff')
+        || hasPermission('voucher_entry.receipt_entry.add');
     const { selectedCompany, loading: companyLoading } = useCompany();
+    const [settleInvoiceId, setSettleInvoiceId] = useState(null);
     const [invoices, setInvoices] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
@@ -202,6 +210,29 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
 
     const rowIsEstimate = (inv) => isEstimateSeries(inv?.seriesId);
     const canDeleteRow = (inv) => (rowIsEstimate(inv) ? canDeleteEstimate : canDeleteInvoice);
+
+    const rowOutstanding = (inv) => Math.max(0, Math.round(((Number(inv?.roundedTotal || inv?.grandTotal) || 0) - (Number(inv?.paidAmount) || 0)) * 100) / 100);
+    // Active Tax Invoices with a balance only — never Estimate / Credit-Debit Note / deleted / cancelled / paid.
+    const canSettleRow = (inv) => canReceiveSettle
+        && !showingEstimates
+        && !rowIsEstimate(inv)
+        && !inv?.isDeleted
+        && inv?.status !== 'Cancelled'
+        && inv?.paymentStatus !== 'Cancelled'
+        && inv?.paymentStatus !== 'Paid'
+        && !/estimate|credit|debit/i.test(String(inv?.documentType || ''))
+        && rowOutstanding(inv) > 0.009;
+
+    const handleSettlementSaved = (result) => {
+        const s = result?.summary;
+        if (s?.invoice?._id) {
+            // refresh just that row: payment badge + outstanding update without reloading the whole list
+            setInvoices((prev) => prev.map((row) => (String(row._id) === String(s.invoice._id)
+                ? { ...row, paymentStatus: s.invoice.paymentStatus, paidAmount: s.figures.paidAmount }
+                : row)));
+        }
+        if (payFilter) load(); // a status filter may now exclude/include the row
+    };
 
     const handleDelete = (e, inv) => {
         e.stopPropagation();
@@ -428,6 +459,11 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                                             <span style={{ padding: '2px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: pc.bg, color: pc.color, border: `1px solid ${pc.border}`, width: 'fit-content' }}>
                                                 {inv.paymentStatus}
                                             </span>
+                                            {inv.paymentStatus === 'Partially Paid' && !isDeleted && !isCancelled && rowOutstanding(inv) > 0.009 && (
+                                                <span style={{ fontSize: 10, fontWeight: 700, color: '#2563eb' }}>
+                                                    Outstanding ₹{rowOutstanding(inv).toLocaleString('en-IN')}
+                                                </span>
+                                            )}
                                             {isDeleted && (
                                                 <span style={{ fontSize: 10, fontWeight: 800, color: '#dc2626', background: '#fef2f2', padding: '1px 8px', borderRadius: 4, border: '1px solid #fca5a5', width: 'fit-content' }}>
                                                     🗑 DELETED
@@ -443,6 +479,14 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                                                         style={{ padding: '5px 10px', background: '#f1f5f9', color: '#374151', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
                                                         View
                                                     </button>
+                                                    {canSettleRow(inv) && (
+                                                        <button onClick={() => setSettleInvoiceId(inv._id)}
+                                                            data-testid="receive-settle-btn"
+                                                            title={`Receive payment / settle outstanding ₹${rowOutstanding(inv).toLocaleString('en-IN')}`}
+                                                            style={{ padding: '5px 10px', background: '#f0fdfa', color: '#0f766e', border: '1px solid #5eead4', borderRadius: 6, cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                            Receive / Settle
+                                                        </button>
+                                                    )}
                                                     {canDeleteRow(inv) && inv.status !== 'Cancelled' && (
                                                         <button onClick={(e) => handleDelete(e, inv)}
                                                             title={rowIsEstimate(inv) || showingEstimates ? 'Delete Estimate' : 'Delete Invoice (Latest Only)'}
@@ -466,6 +510,13 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                 </table>
                 )}
             </div>
+
+            <ReceiveSettleModal
+                open={!!settleInvoiceId}
+                invoiceId={settleInvoiceId}
+                onClose={() => setSettleInvoiceId(null)}
+                onSaved={handleSettlementSaved}
+            />
 
             <SalesInvoiceCancelDeleteModal
                 open={!!deleteTarget}

@@ -243,6 +243,9 @@ export const PERMISSION_REGISTRY = [
                     { id: 'approve', label: 'Approve', type: 'boolean' },
                     { id: 'whatsapp', label: 'WhatsApp Send', type: 'boolean' },
                     { id: 'email', label: 'Email Send', type: 'boolean' },
+                    { id: 'receive_payment', label: 'Receive / Settle — Receive Payment', type: 'boolean' },
+                    { id: 'settle_discount', label: 'Receive / Settle — Discount Allowed', type: 'boolean' },
+                    { id: 'writeoff', label: 'Receive / Settle — Short Payment / Write-off', type: 'boolean' },
                 ],
             },
             {

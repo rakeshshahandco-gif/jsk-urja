@@ -4,7 +4,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { 
     getSalesInvoiceById, cancelSalesInvoice, deleteSalesInvoice, 
     restoreSalesInvoice, recordSalesPayment, renumberInvoice, 
-    changeInvoiceSeries, getInvoiceSeries, getInvoiceBarcodeData
+    changeInvoiceSeries, getInvoiceSeries, getInvoiceBarcodeData, getInvoiceSettlement
 } from '@/services/salesApi';
 import ChangeInvoiceDateModal from './components/ChangeInvoiceDateModal';
 import { getCompanyProfile } from '@/services/settingsApi';
@@ -18,6 +18,8 @@ import communicationApi from '@/services/communicationApi';
 import CommunicationModal from '@/components/communication/CommunicationModal';
 import GstCorrectionModal from './components/GstCorrectionModal';
 import SalesInvoiceCancelDeleteModal from './components/SalesInvoiceCancelDeleteModal';
+import ReceiveSettleModal from './components/ReceiveSettleModal';
+import InvoiceSettlementHistory from './components/InvoiceSettlementHistory';
 import SalesInvoiceBuiltinPrint from './components/SalesInvoiceBuiltinPrint';
 import InvoiceBarcodeBlock from '@/components/invoice/InvoiceBarcodeBlock';
 import toast from 'react-hot-toast';
@@ -57,6 +59,13 @@ export default function SalesInvoiceDetailPage() {
     const [isCommModalOpen, setIsCommModalOpen] = useState(false);
     const [billWiseRows, setBillWiseRows] = useState([]);
     const [printBarcodePayload, setPrintBarcodePayload] = useState(null);
+    const [showSettleModal, setShowSettleModal] = useState(false);
+    const [settlementHistory, setSettlementHistory] = useState([]);
+    const canReceiveSettle = isAdmin
+        || hasPermission('sales.sales_invoices.receive_payment')
+        || hasPermission('sales.sales_invoices.settle_discount')
+        || hasPermission('sales.sales_invoices.writeoff')
+        || hasPermission('voucher_entry.receipt_entry.add');
 
     const load = useCallback(() => {
         setLoading(true);
@@ -94,6 +103,14 @@ export default function SalesInvoiceDetailPage() {
             .then((rows) => setBillWiseRows(Array.isArray(rows) ? rows : []))
             .catch(() => setBillWiseRows([]));
     }, [id]);
+
+    const loadSettlementHistory = useCallback(() => {
+        if (!id) return;
+        getInvoiceSettlement(id)
+            .then((s) => setSettlementHistory(Array.isArray(s?.history) ? s.history : []))
+            .catch(() => setSettlementHistory([]));
+    }, [id]);
+    useEffect(() => { loadSettlementHistory(); }, [loadSettlementHistory]);
 
     useEffect(() => {
         if (!id) return;
@@ -429,6 +446,19 @@ export default function SalesInvoiceDetailPage() {
                                          : (isEstimateSeriesVerified ? '🗑️ Delete Estimate' : '🗑️ Delete Invoice')}
                                  </button>
                              )}
+                            {/* Receive / Settle — front door into the standard Receipt Voucher engine */}
+                            {canReceiveSettle && notCancelled && notFullyPaid && !isEstimate && inv.isDeleted !== true
+                                && !/credit|debit/i.test(String(inv.documentType || ''))
+                                && ((inv.roundedTotal || inv.grandTotal || 0) - (inv.paidAmount || 0)) > 0.009 && (
+                                <button
+                                    onClick={() => setShowSettleModal(true)}
+                                    data-testid="receive-settle-btn"
+                                    style={{ padding: '9px 18px', borderRadius: 8, background: '#0f766e', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13, boxShadow: '0 2px 8px rgba(15,118,110,0.3)' }}
+                                    title="Record a receipt, discount or short-payment settlement against this invoice"
+                                >
+                                    🧾 Receive / Settle
+                                </button>
+                            )}
                             {/* Receive Payment */}
                             {notCancelled && notFullyPaid && (
                                 <div style={{ display: 'flex', gap: 8 }}>
@@ -508,6 +538,19 @@ export default function SalesInvoiceDetailPage() {
                             </div>
                         </div>
                     )}
+                    {!isEstimate && <InvoiceSettlementHistory rows={settlementHistory} />}
+                    <ReceiveSettleModal
+                        open={showSettleModal}
+                        invoiceId={id}
+                        onClose={() => setShowSettleModal(false)}
+                        onSaved={() => {
+                            load();
+                            loadSettlementHistory();
+                            getBillAdjustments({ billId: id, billType: 'SalesInvoice' })
+                                .then((rows) => setBillWiseRows(Array.isArray(rows) ? rows : []))
+                                .catch(() => {});
+                        }}
+                    />
                     {isFeatureEnabled('sales.enableBarcodeQr') && !isEstimate && (
                     <div style={{ marginTop: 16, padding: 14, background: '#fff', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                         <div style={{ fontWeight: 800, fontSize: 12, color: '#475569', marginBottom: 8, textTransform: 'uppercase' }}>QR & Barcode</div>
