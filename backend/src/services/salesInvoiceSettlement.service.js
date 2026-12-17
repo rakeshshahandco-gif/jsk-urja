@@ -335,7 +335,9 @@ export async function buildInvoiceSettlementSummary(invoiceId, { user = null } =
         const reversed = !!row.isReversed;
         history.push({
             id: `${row._id}:${type}`,
-            date: row.adjustmentDate || v?.date || row.createdAt,
+            // receipt (voucher) date is the business date; adjustmentDate is when it was allocated to this invoice
+            date: v?.date || row.adjustmentDate || row.createdAt,
+            settledOn: row.adjustmentDate || row.createdAt,
             voucherNo: row.paymentNo || v?.voucherNo || '',
             voucherId: row.paymentVoucherId,
             type,
@@ -483,6 +485,13 @@ function runCreateVoucher(fakeReq) {
 
 const ymd = (d) => new Date(d).toISOString().slice(0, 10);
 
+/** "2026-27" | "2026-2027" -> "2026-2027" (the form used by getFYFromDate); empty -> ''. */
+const normalizeFYName = (v) => {
+    const s = String(v || '').trim();
+    const m = /^(\d{4})-(\d{2})$/.exec(s);
+    return m ? `${m[1]}-20${m[2]}` : s;
+};
+
 /**
  * @param {object} p
  * @param {string} p.invoiceId
@@ -556,9 +565,19 @@ export async function postInvoiceSettlement({ invoiceId, body = {}, user, compan
         // --- receipt date ---
         const date = body.date ? new Date(body.date) : new Date();
         if (Number.isNaN(date.getTime())) throw bad('Receipt date is invalid', 'SETTLE_BAD_DATE');
-        if (inv.invoiceDate && ymd(date) < ymd(inv.invoiceDate)) {
-            throw bad('Receipt date cannot be before the invoice date', 'SETTLE_BAD_DATE');
+        // Receipt date may be before / on / after the invoice date (customers pay in advance).
+        // It must still fall in the selected financial year; the voucher engine then enforces
+        // FY master (defined + not closed) and accounting period locks exactly as for any receipt.
+        const receiptFY = getFYFromDate(date);
+        const selectedFY = normalizeFYName(body.financialYear);
+        if (selectedFY && receiptFY !== selectedFY) {
+            throw bad(
+                `Receipt date ${ymd(date)} is outside the selected financial year ${selectedFY}`,
+                'SETTLE_DATE_OUTSIDE_FY',
+                { financialYear: selectedFY, receiptDate: ymd(date) },
+            );
         }
+        const isAdvanceReceipt = !!(inv.invoiceDate && ymd(date) < ymd(inv.invoiceDate));
 
         // --- customer ledger (same authoritative resolver as Receipt Entry / Ledger Linking Utility) ---
         const CustomerModel = mongoose.models.Customer || (await import('../models/customer.model.js')).default;
@@ -615,7 +634,10 @@ export async function postInvoiceSettlement({ invoiceId, body = {}, user, compan
         const vType = await resolveReceiptVoucherType(body.voucherTypeId);
         const remarks = String(body.remarks || '').trim();
         const invNo = inv.displayInvoiceNumber || inv.invoiceNumber;
-        const narration = `Receipt against Sales Invoice ${invNo}${remarks ? ` — ${remarks}` : ''} [SIS:${requestId}]`;
+        const advanceNote = isAdvanceReceipt
+            ? ` (Advance receipt dated ${ymd(date)}, before invoice date ${ymd(inv.invoiceDate)}; allocated ${ymd(new Date())})`
+            : '';
+        const narration = `Receipt against Sales Invoice ${invNo}${advanceNote}${remarks ? ` — ${remarks}` : ''} [SIS:${requestId}]`;
 
         const common = {
             adjustmentType: 'Against Bill',
@@ -714,6 +736,11 @@ export async function postInvoiceSettlement({ invoiceId, body = {}, user, compan
                     customerName: inv.customerName,
                     customerLedgerId: String(custLedger._id),
                     originalOutstanding: outstandingBefore,
+                    receiptDate: ymd(date),
+                    voucherDate: ymd(voucher.date || date),
+                    invoiceDate: inv.invoiceDate ? ymd(inv.invoiceDate) : null,
+                    isAdvanceReceipt,
+                    settlementDate: ymd(new Date()),
                     amountReceived: bank,
                     discount,
                     writeOff: writeoff,

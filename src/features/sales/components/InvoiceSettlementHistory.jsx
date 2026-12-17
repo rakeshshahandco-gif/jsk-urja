@@ -38,7 +38,12 @@ export default function InvoiceSettlementHistory({ rows = [], title = 'Settlemen
                                 const strike = r.reversed ? { textDecoration: 'line-through', opacity: 0.6 } : {};
                                 return (
                                     <tr key={r.id}>
-                                        <td style={{ ...td, ...strike }}>{fmtDate(r.date)}</td>
+                                        <td style={{ ...td, ...strike }}>
+                                            {fmtDate(r.date)}
+                                            {r.settledOn && r.date && fmtDate(r.settledOn) !== fmtDate(r.date) && (
+                                                <div style={{ fontSize: 10, color: '#94a3b8' }} title="Date this receipt was allocated to the invoice">allocated {fmtDate(r.settledOn)}</div>
+                                            )}
+                                        </td>
                                         <td style={{ ...td, ...strike, fontWeight: 600 }}>{r.voucherNo || '—'}</td>
                                         <td style={td}>
                                             <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: st.bg, color: st.color }}>{r.type}</span>

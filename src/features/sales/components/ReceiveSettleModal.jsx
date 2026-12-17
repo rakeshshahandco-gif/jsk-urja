@@ -10,6 +10,7 @@ import {
     validateInstrumentForAccount,
 } from '@/features/accounts/utils/cashBankInstrument';
 import InvoiceSettlementHistory from './InvoiceSettlementHistory';
+import { useFinancialYear } from '@/contexts/FinancialYearContext';
 
 const overlay = { position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 1000, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 16, overflowY: 'auto' };
 const card = { background: '#fff', borderRadius: 14, maxWidth: 760, width: '100%', boxShadow: '0 20px 50px rgba(0,0,0,0.2)', margin: '24px 0' };
@@ -28,6 +29,14 @@ const todayLocal = () => {
 const newRequestId = () => (typeof crypto !== 'undefined' && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
+
+// Indian FY bounds from a name like "2026-2027" / "2026-27" (same April–March rule as the backend getFYFromDate).
+const fyBoundsFromName = (name) => {
+    const m = /^(\d{4})-(\d{2}|\d{4})$/.exec(String(name || '').trim());
+    if (!m) return { min: undefined, max: undefined };
+    const y = Number(m[1]);
+    return { min: `${y}-04-01`, max: `${y + 1}-03-31` };
+};
 
 const EMPTY_FORM = {
     amountReceived: '', discountAllowed: '', shortPayment: '',
@@ -48,6 +57,8 @@ export default function ReceiveSettleModal({ open, invoiceId, onClose, onSaved }
     const [settingUp, setSettingUp] = useState(false);
     const requestIdRef = useRef(newRequestId());
     const submitLock = useRef(false);
+    const { selectedFY } = useFinancialYear();
+    const fyBounds = useMemo(() => fyBoundsFromName(selectedFY), [selectedFY]);
 
     const load = useCallback(async () => {
         if (!invoiceId) return;
@@ -125,6 +136,10 @@ export default function ReceiveSettleModal({ open, invoiceId, onClose, onSaved }
         if (wo > 0 && !perms.canWriteoff) return 'You do not have permission to write off (sales.sales_invoices.writeoff)';
         if (missingLedgerMsgs.length) return missingLedgerMsgs[0];
         if (!form.date) return 'Select the receipt date';
+        // Receipt date may be before / on / after the invoice date (advance receipts) — but must stay inside the selected FY.
+        if (fyBounds.min && (form.date < fyBounds.min || form.date > fyBounds.max)) {
+            return `Receipt date must be within the selected financial year ${selectedFY} (${fyBounds.min} to ${fyBounds.max})`;
+        }
         if (bank > 0) {
             if (!selectedAcc) return 'Select the Bank / Cash account';
             if (!selectedAcc.ledgerLinked) return 'Selected Bank / Cash account is not linked to an accounting ledger';
@@ -132,7 +147,7 @@ export default function ReceiveSettleModal({ open, invoiceId, onClose, onSaved }
             if (err) return err;
         }
         return '';
-    }, [summary, form, settleTotal, outstanding, bank, disc, wo, perms, missingLedgerMsgs, selectedAcc]);
+    }, [summary, form, settleTotal, outstanding, bank, disc, wo, perms, missingLedgerMsgs, selectedAcc, fyBounds, selectedFY]);
 
     const handleSetupLedgers = async () => {
         if (!window.confirm('Create the missing Discount Allowed / Short Payment write-off ledgers under Indirect Expenses?\n\nOnly ledgers that do not already exist are created (no duplicates).')) return;
@@ -161,6 +176,7 @@ export default function ReceiveSettleModal({ open, invoiceId, onClose, onSaved }
                 discountAllowed: disc,
                 shortPayment: wo,
                 date: form.date,
+                financialYear: selectedFY || undefined,
                 cashBankAccountId: bank > 0 ? form.cashBankAccountId : undefined,
                 instrumentType: bank > 0 ? form.instrumentType : undefined,
                 reference: form.reference.trim(),
@@ -261,7 +277,12 @@ export default function ReceiveSettleModal({ open, invoiceId, onClose, onSaved }
 
                                     <div>
                                         <label style={lbl}>Receipt Date</label>
-                                        <input type="date" style={inp} value={form.date} min={invoice.invoiceDate ? String(invoice.invoiceDate).slice(0, 10) : undefined} onChange={(e) => setField('date', e.target.value)} />
+                                        <input type="date" style={inp} value={form.date} min={fyBounds.min} max={fyBounds.max} onChange={(e) => setField('date', e.target.value)} />
+                                        {form.date && invoice.invoiceDate && form.date < String(invoice.invoiceDate).slice(0, 10) && (
+                                            <div data-testid="advance-receipt-note" style={{ marginTop: 4, fontSize: 11, color: '#1d4ed8' }}>
+                                                Advance receipt date — payment was received before this invoice date.
+                                            </div>
+                                        )}
                                     </div>
                                     <div>
                                         <label style={lbl}>Bank / Cash Account {bank > 0 ? '*' : ''}</label>

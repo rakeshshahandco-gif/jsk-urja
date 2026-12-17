@@ -568,4 +568,108 @@ describe('Sales Invoice Receive / Settle workflow', () => {
         await assert.rejects(settle(inv, { amountReceived: 100 }, admin, companyB), /not found/i);
         assert.equal((await freshInv(inv)).paidAmount, 0);
     });
+
+    // ---------------------------------------------------------------- advance receipt date
+    describe('advance receipt date (receipt before / on / after invoice date)', () => {
+        const INV_DATE = new Date('2026-12-15T10:00:00.000Z');
+        const mkDec15 = (total = 1000, over = {}) => mkInvoice(total, { invoiceDate: INV_DATE, ...over });
+        const vDay = (v) => new Date(v.date).toISOString().slice(0, 10);
+
+        it('A1. invoice 15-Dec-2026, receipt 10-Dec-2026 (advance) -> allowed; voucher dated 10-Dec; invoice date untouched', async () => {
+            const inv = await mkDec15(1000);
+            const r = await settle(inv, { amountReceived: 400, date: '2026-12-10', financialYear: '2026-2027' });
+            assert.equal(r.paymentStatus, 'Partially Paid');
+            const v = await Voucher.collection.findOne({ _id: new mongoose.Types.ObjectId(String(r.voucherId)) });
+            assert.equal(vDay(v), '2026-12-10', 'voucher date = receipt date');
+            assert.equal(v.financialYear, '2026-2027');
+            assert.match(v.narration, /Advance receipt dated 2026-12-10, before invoice date 2026-12-15/);
+            const entries = await LedgerEntry.collection.find({ voucherId: v._id }).toArray();
+            assert.ok(entries.length >= 2);
+            for (const e of entries) assert.equal(new Date(e.date).toISOString().slice(0, 10), '2026-12-10', 'ledger posting dated on receipt date');
+            const after = await freshInv(inv);
+            assert.equal(new Date(after.invoiceDate).toISOString(), INV_DATE.toISOString(), 'invoice date never back-dated/changed');
+            assert.equal(after.payments[0].paymentDate.toISOString().slice(0, 10), '2026-12-10');
+        });
+
+        it('A2. receipt dated same as invoice date (15-Dec) -> allowed, no advance note', async () => {
+            const inv = await mkDec15(1000);
+            const r = await settle(inv, { amountReceived: 500, date: '2026-12-15', financialYear: '2026-27' });
+            assert.equal(r.paymentStatus, 'Partially Paid');
+            const v = await Voucher.collection.findOne({ _id: new mongoose.Types.ObjectId(String(r.voucherId)) });
+            assert.equal(vDay(v), '2026-12-15');
+            assert.doesNotMatch(v.narration, /Advance receipt/);
+        });
+
+        it('A3. receipt dated after invoice date (20-Dec) -> allowed', async () => {
+            const inv = await mkDec15(1000);
+            const r = await settle(inv, { amountReceived: 500, date: '2026-12-20', financialYear: '2026-2027' });
+            assert.equal(r.paymentStatus, 'Partially Paid');
+            const v = await Voucher.collection.findOne({ _id: new mongoose.Types.ObjectId(String(r.voucherId)) });
+            assert.equal(vDay(v), '2026-12-20');
+        });
+
+        it('A4. date outside the selected / active financial year is blocked; nothing is posted', async () => {
+            const inv = await mkDec15(1000);
+            const v0 = await Voucher.collection.countDocuments({});
+            // before the FY start and after the FY end of the selected FY 2026-2027
+            await rejectsWith(settle(inv, { amountReceived: 100, date: '2026-03-31', financialYear: '2026-2027' }), 'SETTLE_DATE_OUTSIDE_FY');
+            await rejectsWith(settle(inv, { amountReceived: 100, date: '2027-04-01', financialYear: '2026-27' }), 'SETTLE_DATE_OUTSIDE_FY');
+            // no FY supplied by an API caller: the engine still refuses an FY that is not defined in the FY master
+            await assert.rejects(settle(inv, { amountReceived: 100, date: '2024-06-10' }), /not defined in master|financial year/i);
+            // invalid date text
+            await rejectsWith(settle(inv, { amountReceived: 100, date: 'not-a-date' }), 'SETTLE_BAD_DATE');
+            assert.equal(await Voucher.collection.countDocuments({}), v0);
+            assert.equal((await freshInv(inv)).paidAmount, 0);
+        });
+
+        it('A5. existing accounting period lock is preserved (locked dates blocked, later dates allowed)', async () => {
+            const { upsertPeriodLock } = await import('../src/services/accounting/periodLock.service.js');
+            const { AccountingPeriodLock } = await import('../src/models/accountingPeriodLock.model.js');
+            const inv = await mkDec15(1000);
+            try {
+                await inCompany(companyA, () => upsertPeriodLock({ financialYear: '2026-2027', booksLockedTill: new Date('2026-12-12T00:00:00.000Z') }, admin.id));
+                const v0 = await Voucher.collection.countDocuments({});
+                await assert.rejects(settle(inv, { amountReceived: 100, date: '2026-12-10', financialYear: '2026-2027' }), /locked/i);
+                assert.equal(await Voucher.collection.countDocuments({}), v0, 'locked-period attempt posted nothing');
+                const ok = await settle(inv, { amountReceived: 100, date: '2026-12-15', financialYear: '2026-2027' });
+                assert.equal(ok.paymentStatus, 'Partially Paid');
+            } finally {
+                await AccountingPeriodLock.collection.deleteMany({});
+            }
+        });
+
+        it('A6/A7. advance receipt settles the invoice correctly, keeps history dated by receipt date and a full audit trail', async () => {
+            const inv = await mkDec15(1000);
+            await settle(inv, { amountReceived: 600, date: '2026-12-10', financialYear: '2026-2027' });
+            const r2nd = await settle(inv, { amountReceived: 350, shortPayment: 50, date: '2026-12-18', financialYear: '2026-2027' });
+            assert.equal(r2nd.paymentStatus, 'Paid');
+            const after = await freshInv(inv);
+            assert.equal(after.paidAmount, 1000);
+            assert.equal(after.paymentStatus, 'Paid');
+
+            const s = await summary(inv);
+            assert.equal(s.figures.outstanding, 0);
+            const receipts = s.history.filter((h) => h.type === 'Receipt');
+            assert.deepEqual(receipts.map((h) => new Date(h.date).toISOString().slice(0, 10)), ['2026-12-10', '2026-12-18'], 'history shows the receipt dates, ordered');
+            assert.ok(receipts.every((h) => h.settledOn), 'allocation date retained separately');
+
+            const audits = await AccountingAuditLog.collection.find({ moduleSource: 'SALES_INVOICE_SETTLEMENT' }).sort({ createdAt: 1 }).toArray();
+            assert.equal(audits.length, 2);
+            assert.equal(audits[0].newValue.receiptDate, '2026-12-10');
+            assert.equal(audits[0].newValue.voucherDate, '2026-12-10');
+            assert.equal(audits[0].newValue.invoiceDate, '2026-12-15');
+            assert.equal(audits[0].newValue.isAdvanceReceipt, true);
+            assert.equal(audits[0].newValue.settlementDate, new Date().toISOString().slice(0, 10));
+            assert.equal(audits[1].newValue.isAdvanceReceipt, false);
+        });
+
+        it('A8. GST / taxable value / invoice date are unchanged by an advance-dated receipt', async () => {
+            const inv = await mkDec15(1180);
+            const before = pickGst(await freshInv(inv));
+            await settle(inv, { amountReceived: 1180, date: '2026-12-01', financialYear: '2026-2027' });
+            const after = await freshInv(inv);
+            assert.deepEqual(pickGst(after), before);
+            assert.equal(after.paymentStatus, 'Paid');
+        });
+    });
 });
