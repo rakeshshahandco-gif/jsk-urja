@@ -11,6 +11,7 @@ import { getFieldCatalog, getBlockFieldIds } from '@/constants/printFormatFieldC
 import { getFieldDisplayValue, getColumnCellValue } from '@/utils/printFormatFieldRenderer';
 import { blockInlineStyle, getLayoutMinHeightMm, getMergedBlocks } from '@/utils/printFormatBlockRuntime';
 import { SalesOrderPrintBlockContent } from '@/features/sales/print/SalesOrderPrintBlocks';
+import { billToStatePair, shipToStatePair, formatStatePair } from '@/features/sales/print/statePair';
 
 const CONTENT_WIDTH_MM = 190;
 const MM_PER_INCH = 25.4;
@@ -326,14 +327,14 @@ function BlockContent({ blockId, docType, doc, company, columns, onColumnHeaderC
                             <div style={{ fontWeight: 700 }}>{doc?.customerName || '-'}</div>
                             <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.9em' }}>{doc?.billingAddress || '-'}</div>
                             {doc?.customerGstin && <div style={{ fontSize: '0.85em' }}>GSTIN: {doc.customerGstin}</div>}
-                            {(doc?.billingState) && <div style={{ fontSize: '0.85em' }}>State: {doc.billingState} ({doc.billingStateCode})</div>}
+                            {formatStatePair(billToStatePair(doc)) && <div style={{ fontSize: '0.85em' }}>State: {formatStatePair(billToStatePair(doc))}</div>}
                         </div>
                         <div>
                             <div style={{ fontWeight: 900, fontSize: '0.8em', textTransform: 'uppercase', color: '#555' }}>Ship To (Consignee)</div>
                             <div style={{ fontWeight: 700 }}>{doc?.customerName || '-'}</div>
                             <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.9em' }}>{doc?.shippingAddress || doc?.billingAddress || '-'}</div>
                             {(doc?.shippingGstin || doc?.customerGstin) && <div style={{ fontSize: '0.85em' }}>GSTIN: {doc.shippingGstin || doc.customerGstin}</div>}
-                            <div style={{ fontSize: '0.85em' }}>State: {doc.shippingState || doc.billingState} ({doc.shippingStateCode || doc.billingStateCode})</div>
+                            <div style={{ fontSize: '0.85em' }}>State: {formatStatePair(shipToStatePair(doc))}</div>
                         </div>
                     </div>
                 );

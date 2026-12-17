@@ -5,6 +5,7 @@ import { StockLedger } from '../models/stockLedger.model.js';
 import { rollbackStockLedger, recalculateStockLedger } from '../utils/stockUtils.js';
 import { Item } from '../models/item.model.js';
 import Customer from '../models/customer.model.js';
+import { resolveInvoiceAddresses } from '../utils/documentAddress.util.js';
 import Distributor from '../models/distributor.model.js';
 import { AccountLedger } from '../models/accountLedger.model.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -317,6 +318,20 @@ export const createSalesInvoice = asyncHandler(async (req, res) => {
             } else if (invData.incentiveApplicable && invData.incentiveType === 'Fixed amount per document') {
                 invData.incentiveAmount = Number(invData.incentiveValue) || 0;
             }
+        }
+
+        // Bill To / Ship To document snapshots: inherit from the linked Sales Order, else Customer Master defaults.
+        // Customer Master and Sales Order are only READ here. GST fields (billingState*, placeOfSupply, gstType) are untouched.
+        {
+            const addrSoId = linkedSoId || body.soId || null;
+            const addrSo = addrSoId && mongoose.isValidObjectId(addrSoId)
+                ? await SalesOrder.findById(addrSoId).lean().session(session)
+                : null;
+            const addrCustomerId = body.customerId || addrSo?.customerId || null;
+            const addrCustomer = addrCustomerId && mongoose.isValidObjectId(addrCustomerId)
+                ? await Customer.findById(addrCustomerId).lean().session(session)
+                : null;
+            Object.assign(invData, resolveInvoiceAddresses({ body, customer: addrCustomer, so: addrSo }));
         }
 
         // --- PHASE 2: GSTR-1 COMPLIANCE INJECTION ---

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { createSalesOrder, getSalesOrderById, updateSalesOrder, getInvoiceSeries, getInvoiceSeriesById, previewNextInvoiceNo } from '@/services/salesApi';
+import DocumentAddressPanel, { loadCustomerAddressDefaults, shippingStateRequired, SHIPPING_STATE_MESSAGE } from './components/DocumentAddressPanel';
 import { getCustomers, searchCustomers, getCustomer } from '@/services/customerApi';
 import { getItems } from '@/services/itemApi';
 import { getStickers } from '@/services/stickerApi';
@@ -211,6 +212,9 @@ export default function SalesOrderFormPage() {
                 customerStateCode: '',
                 billingAddress: '',
                 shippingAddress: '',
+                billingAddressSnapshot: null,
+                shippingAddressSnapshot: null,
+                shippingAddressSource: '',
                 customerId: null,
                 creditPeriod: 0
             }));
@@ -267,6 +271,9 @@ export default function SalesOrderFormPage() {
                     incentiveValue: 0,
                 },
             }));
+            // Bill To = Customer Master primary; Ship To = default shipping / Secondary / Billing (read-only lookup)
+            const addr = await loadCustomerAddressDefaults(c.id || c._id);
+            if (addr) setForm(p => ({ ...p, ...addr }));
         } catch (error) {
             toast.error('Failed to load full customer details');
             // Fallback to what we have
@@ -496,6 +503,7 @@ export default function SalesOrderFormPage() {
         if (!form.customerName) return toast.error('Customer name is required');
         if (!form.customerId) return toast.error('Please select customer from the list or create new customer.');
         if (!form.seriesId) return toast.error('Please select an Invoice Series.');
+        if (shippingStateRequired(form.shippingAddressSource, form.shippingAddressSnapshot)) return toast.error(SHIPPING_STATE_MESSAGE);
         if (form.orderCategory === 'Replacement' && !form.warrantyDetails?.trim()) return toast.error('Please enter Warranty Details for Replacement order.');
         if (form.items.some(i => !i.itemName || !i.qty || !i.rate)) return toast.error('All items need name, qty, and rate');
         setSaving(true);
@@ -724,6 +732,27 @@ export default function SalesOrderFormPage() {
                         <Field label="State Code">
                             <input value={form.customerStateCode} onChange={e => setF('customerStateCode', e.target.value)} style={{ ...inp, background: form.customerId ? '#f9fafb' : '#fff' }} placeholder="27" readOnly={Boolean(form.customerId)} disabled={form.status && form.status !== 'Draft'} />
                         </Field>
+                        {form.customerId && (
+                            <div style={{ gridColumn: 'span 3' }}>
+                                <DocumentAddressPanel
+                                    customerId={form.customerId}
+                                    billingText={form.billingAddress}
+                                    billingStateName={form.customerState}
+                                    shippingText={form.shippingAddress}
+                                    shippingSnapshot={form.shippingAddressSnapshot}
+                                    shippingSource={form.shippingAddressSource}
+                                    billingFromMaster={!isEdit}
+                                    locked={Boolean(form.status && form.status !== 'Draft')}
+                                    onChangeShipping={(snap, source) => setForm(p => ({
+                                        ...p,
+                                        shippingAddressSnapshot: snap,
+                                        shippingAddressSource: source,
+                                        shippingAddress: snap?.formatted || p.shippingAddress,
+                                    }))}
+                                />
+                            </div>
+                        )}
+                        {!form.customerId && (
                         <div style={{ gridColumn: 'span 3', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                             <Field label="Billing Address">
                                 <textarea value={form.billingAddress} onChange={e => setF('billingAddress', e.target.value)} style={{ ...inp, height: 70, resize: 'vertical', background: form.customerId ? '#f9fafb' : '#fff' }} readOnly={Boolean(form.customerId)} disabled={form.status && form.status !== 'Draft'} />
@@ -732,6 +761,7 @@ export default function SalesOrderFormPage() {
                                 <textarea value={form.shippingAddress} onChange={e => setF('shippingAddress', e.target.value)} style={{ ...inp, height: 70, resize: 'vertical', background: form.customerId ? '#f9fafb' : '#fff' }} readOnly={Boolean(form.customerId)} disabled={form.status && form.status !== 'Draft'} />
                             </Field>
                         </div>
+                        )}
                         <Field label="Customer PO No">
                             <input value={form.customerPO || ''} onChange={e => setF('customerPO', e.target.value)} style={inp} placeholder="e.g. PO/2026/001" disabled={form.status && form.status !== 'Draft'} />
                         </Field>

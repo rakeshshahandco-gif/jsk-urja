@@ -81,6 +81,10 @@ export const updateInvoiceGstDetails = async (id, payload) => {
 export const recordSalesPayment = (id, data) =>
     apiClient.post(`/sales-invoices/${id}/record-payment`, data).then(r => r.data);
 
+// Bill To / Ship To choices for a customer (read-only; Customer Master is never modified)
+export const getCustomerAddressBundle = (customerId) =>
+    apiClient.get(`/document-addresses/customer/${customerId}`).then(r => r.data.data);
+
 // Receive / Settle — front door into the existing Receipt Voucher engine
 export const getInvoiceSettlement = (id) =>
     apiClient.get(`/sales-invoices/${id}/settlement`).then(r => r.data.data);

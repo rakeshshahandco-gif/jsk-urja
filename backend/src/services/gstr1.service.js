@@ -1,5 +1,10 @@
 import ExcelJS from 'exceljs';
 import { SalesInvoice } from '../models/salesInvoice.model.js';
+import { STATE_CODE_MAP } from './gstReport.service.js';
+
+// Case-/whitespace-insensitive state NAME -> GST state code, from the existing authoritative list.
+const normStateName = (v) => String(v || '').toLowerCase().replace(/&/g, ' and ').replace(/\s+/g, ' ').trim();
+const STATE_NAME_TO_CODE = new Map(Object.entries(STATE_CODE_MAP).map(([code, name]) => [normStateName(name), { code, name }]));
 
 export const generateGSTR1Excel = async (filters) => {
     const { dateFrom, dateTo, financialYear } = filters;
@@ -135,9 +140,17 @@ export const generateGSTR1Excel = async (filters) => {
         if (gstin.length >= 2) {
             code = gstin.substring(0, 2);
         } else {
-            code = inv.billingStateCode || inv.shippingStateCode || '27';
+            // Ship To must never feed Place of Supply (bill-to / stored POS only)
+            code = inv.billingStateCode || '';
+            if (!code) {
+                // Unregistered, blank POS, no state code: derive the code from the invoice's own Bill To state NAME
+                // (read-side only; nothing is written back). Unknown names keep the legacy 27 fallback.
+                const mapped = STATE_NAME_TO_CODE.get(normStateName(inv.billingState));
+                if (mapped) return `${mapped.code}-${mapped.name}`;
+                code = '27';
+            }
         }
-        const stateName = inv.billingState || inv.shippingState || 'Maharashtra';
+        const stateName = inv.billingState || 'Maharashtra';
         return `${code}-${stateName}`;
     };
 

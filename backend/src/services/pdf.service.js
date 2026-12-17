@@ -8,6 +8,7 @@ import {
     SO_PRINT_BASE_CSS,
 } from '../templates/salesOrderPrintHtml.js';
 import { PrintFormatService } from './printFormat.service.js';
+import { billToStatePair, shipToStatePair, formatStatePair } from '../utils/documentAddress.util.js';
 import { buildPdfFormatCss, isLivePrintFormat } from '../utils/printFormatRuntime.js';
 
 /**
@@ -202,8 +203,9 @@ class PDFService {
         const docDate = isSO ? docData.soDate : (isSI ? docData.invoiceDate : docData.poDate);
         
         const partyName = isPO ? (docData.supplierName || docData.supplierId?.supplierName) : docData.customerName;
-        const billingAddr = isPO ? (docData.supplierAddress || docData.supplierId?.address) : docData.billingAddress;
-        const shippingAddr = isSI ? (docData.shippingAddress || billingAddr) : (isPO ? billingAddr : (docData.shippingAddress || billingAddr));
+        const billingAddr = isPO ? (docData.supplierAddress || docData.supplierId?.address) : (docData.billingAddressSnapshot?.formatted || docData.billingAddress);
+        const docShipAddr = docData.shippingAddressSnapshot?.formatted || docData.shippingAddress;
+        const shippingAddr = isSI ? (docShipAddr || billingAddr) : (isPO ? billingAddr : (docShipAddr || billingAddr));
         
         const partyState = isPO ? (docData.supplierState || docData.supplierId?.state) : (docData.billingState || docData.customerState);
         const partyStateCode = isPO ? '' : (docData.billingStateCode || docData.shippingStateCode);
@@ -977,19 +979,19 @@ class PDFService {
                                     <div class="party-box">
                                         <div class="party-label">Bill To (Buyer):</div>
                                         <div class="party-name">${inv.customerName}</div>
-                                        <div class="party-addr">${inv.billingAddress}</div>
+                                        <div class="party-addr">${inv.billingAddressSnapshot?.formatted || inv.billingAddress}</div>
                                         <div style="font-size: 8pt;">
                                             ${inv.customerGstin ? `<div><strong>GSTIN:</strong> ${inv.customerGstin}</div>` : ""}
-                                            <div><strong>State:</strong> ${inv.billingState} (${inv.billingStateCode})</div>
+                                            <div><strong>State:</strong> ${formatStatePair(billToStatePair(inv))}</div>
                                         </div>
                                     </div>
                                     <div class="party-box">
                                         <div class="party-label">Ship To (Consignee):</div>
                                         <div class="party-name">${inv.customerName}</div>
-                                        <div class="party-addr">${inv.shippingAddress || inv.billingAddress}</div>
+                                        <div class="party-addr">${inv.shippingAddressSnapshot?.formatted || inv.shippingAddress || inv.billingAddressSnapshot?.formatted || inv.billingAddress}</div>
                                         <div style="font-size: 8pt;">
                                             ${(inv.shippingGstin || inv.customerGstin) ? `<div><strong>GSTIN:</strong> ${inv.shippingGstin || inv.customerGstin}</div>` : ""}
-                                            <div><strong>State:</strong> ${inv.shippingState || inv.billingState} (${inv.shippingStateCode || inv.billingStateCode})</div>
+                                            <div><strong>State:</strong> ${formatStatePair(shipToStatePair(inv))}</div>
                                         </div>
                                     </div>
                                 </div>

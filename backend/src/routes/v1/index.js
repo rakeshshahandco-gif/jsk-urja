@@ -32,6 +32,7 @@ import paymentEntryRoute from './paymentEntry.routes.js';
 import salesOrderRoute from './salesOrder.routes.js';
 import customerPriceListRoute from './customerPriceList.routes.js';
 import salesInvoiceRoute from './salesInvoice.routes.js';
+import documentAddressRoute from './documentAddress.routes.js';
 import salesDocumentAuditRoute from './salesDocumentAudit.routes.js';
 import accountReportRoutes from './accountReport.routes.js';
 import accountingReportRoutes from './accountingReport.routes.js';
@@ -326,6 +327,10 @@ const defaultRoutes = [
     {
         path: '/sales-invoices',
         route: salesInvoiceRoute,
+    },
+    {
+        path: '/document-addresses',
+        route: documentAddressRoute,
     },
     {
         path: '/sales-document-audit',

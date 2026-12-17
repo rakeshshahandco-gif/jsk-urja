@@ -5,6 +5,7 @@ import { SalesOrder } from '../models/salesOrder.model.js';
 import { ProductionSheet } from '../models/productionSheet.model.js';
 import { InvoiceSeries } from '../models/invoiceSeries.model.js';
 import Customer from '../models/customer.model.js';
+import { resolveSalesOrderAddresses } from '../utils/documentAddress.util.js';
 import { AuditLog } from '../models/auditLog.model.js';
 import mongoose from 'mongoose';
 import { getFYFromDate } from '../utils/fyUtils.js';
@@ -202,6 +203,12 @@ export const createSO = asyncHandler(async (req, res) => {
         financialYear: fy,
         createdBy: req.user.id,
     };
+
+    // Bill To / Ship To document snapshots (reads Customer Master only; never writes to it)
+    {
+        const addrCustomer = body.customerId ? await Customer.findById(body.customerId).lean() : null;
+        Object.assign(soData, resolveSalesOrderAddresses({ body, customer: addrCustomer }));
+    }
 
     // Map Referral Details if present
     if (body.referralDetails) {
@@ -500,6 +507,22 @@ export const updateSO = asyncHandler(async (req, res) => {
             so.soNumber = numbering.displayInvoiceNumber;
             so.sequenceNumber = numbering.sequenceNumber;
             so.gstApplicable = gstApplicable;
+        }
+
+        // Bill To / Ship To snapshots: server-resolved (Customer Master is only READ, never written)
+        const addressKeys = ['billingAddress', 'shippingAddress', 'billingAddressSnapshot', 'shippingAddressSnapshot', 'shippingAddressSource'];
+        const touchesAddress = addressKeys.some((k) => k in body)
+            || (body.customerId && String(body.customerId) !== String(so.customerId || ''));
+        if (touchesAddress) {
+            const addrCustomer = body.customerId ? await Customer.findById(body.customerId).lean().session(session) : null;
+            const addr = resolveSalesOrderAddresses({ body, customer: addrCustomer, existing: so.toObject() });
+            for (const k of ['billingAddressSnapshot', 'shippingAddressSnapshot', 'shippingAddressSource', 'billingAddress', 'shippingAddress']) {
+                delete body[k];
+                if (JSON.stringify(so[k] ?? null) !== JSON.stringify(addr[k] ?? null)) {
+                    changes[k] = { old: so[k], new: addr[k] };
+                    so[k] = addr[k];
+                }
+            }
         }
 
         for (const [key, newValue] of Object.entries(body)) {

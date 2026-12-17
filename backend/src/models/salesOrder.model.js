@@ -37,6 +37,10 @@ const salesOrderSchema = new mongoose.Schema({
     customerCode: { type: String, default: '' },
     billingAddress: { type: String, default: '' },
     shippingAddress: { type: String, default: '' },
+    // Immutable-by-design document snapshots (server-sanitised; never re-read from Customer Master)
+    billingAddressSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    shippingAddressSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    shippingAddressSource: { type: String, default: '' }, // Billing | Secondary | Saved | OneTime | Document | Legacy
     customerGstin: { type: String, default: '' },
     customerState: { type: String, default: '' },
     customerStateCode: { type: String, default: '' },

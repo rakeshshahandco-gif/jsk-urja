@@ -15,6 +15,13 @@ function esc(v) {
         .replace(/"/g, '&quot;');
 }
 
+/** Ship To is printed only when it differs from the Bill To address (document snapshots win over legacy strings). */
+export function soShipToDiffers(so = {}) {
+  const ship = String(so.shippingAddressSnapshot?.formatted || so.shippingAddress || '').trim();
+  const bill = String(so.billingAddressSnapshot?.formatted || so.billingAddress || '').trim();
+  return !!ship && ship !== bill;
+}
+
 function fmtDate(d) {
     if (!d) return '—';
     return new Date(d).toLocaleDateString('en-GB');
@@ -219,7 +226,7 @@ export function buildSalesOrderBlockHtml({ so, company, user, logoBase64, blocks
         documentNumber: `${!gstApplicable ? '<div style="font-size:10pt;font-weight:700;">(NON-GST)</div>' : ''}<div class="doc-id">${esc(so.soNumber)}</div>`,
         customerDetails: `<table class="info-table">
           <tr><td class="info-label">Customer Name:</td><td class="info-value" style="font-weight:900;">${esc(so.customerName)}</td></tr>
-          <tr><td class="info-label">Address:</td><td class="info-value" style="font-size:9pt;">${esc(so.billingAddress || so.shippingAddress || '—')}</td></tr>
+          <tr><td class="info-label">Address:</td><td class="info-value" style="font-size:9pt;">${esc(so.billingAddress || so.shippingAddress || '—')}</td></tr>${soShipToDiffers(so) ? `<tr><td class="info-label">Ship To:</td><td class="info-value" style="font-size:9pt;">${esc(so.shippingAddressSnapshot?.formatted || so.shippingAddress)}</td></tr>` : ''}
           ${so.customerState ? `<tr><td class="info-label">State:</td><td class="info-value">${esc(so.customerState)}</td></tr>` : ''}
           ${so.customerPhone ? `<tr><td class="info-label">Contact No:</td><td class="info-value">${esc(so.customerPhone)}</td></tr>` : ''}
           ${gstApplicable && so.customerGstin ? `<tr><td class="info-label">GST No:</td><td class="info-value">${esc(so.customerGstin)}</td></tr>` : ''}
@@ -315,7 +322,7 @@ export function buildSalesOrderFlowHtml({ so, company, user, logoBase64 }) {
           <div class="info-block">
             ${blockHtml('customerDetails', `<div class="party-info"><table class="info-table">
               <tr><td class="info-label">Customer Name:</td><td class="info-value" style="font-weight:900;">${esc(so.customerName)}</td></tr>
-              <tr><td class="info-label">Address:</td><td class="info-value" style="font-size:9pt;">${esc(so.billingAddress || so.shippingAddress || '—')}</td></tr>
+              <tr><td class="info-label">Address:</td><td class="info-value" style="font-size:9pt;">${esc(so.billingAddress || so.shippingAddress || '—')}</td></tr>${soShipToDiffers(so) ? `<tr><td class="info-label">Ship To:</td><td class="info-value" style="font-size:9pt;">${esc(so.shippingAddressSnapshot?.formatted || so.shippingAddress)}</td></tr>` : ''}
               ${so.customerState ? `<tr><td class="info-label">State:</td><td class="info-value">${esc(so.customerState)} ${so.customerStateCode ? `(${esc(so.customerStateCode)})` : ''}</td></tr>` : ''}
               ${so.customerPhone ? `<tr><td class="info-label">Contact No:</td><td class="info-value">${esc(so.customerPhone)}</td></tr>` : ''}
               ${gstApplicable && so.customerGstin ? `<tr><td class="info-label">GST No:</td><td class="info-value">${esc(so.customerGstin)}</td></tr>` : ''}

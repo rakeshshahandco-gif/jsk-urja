@@ -17,13 +17,15 @@ function mapCompanyForEInvoice(company) {
     };
 }
 
-function mapInvoiceForEInvoice(invoice) {
+export function mapInvoiceForEInvoice(invoice) {
     const inv = invoice.toObject ? invoice.toObject() : invoice;
     return {
         ...inv,
-        customerAddress: inv.billingAddress || inv.shippingAddress || '',
-        customerCity: inv.shippingCity || inv.billingState || '',
-        customerPincode: inv.shippingPostalCode || '',
+        // BuyerDtls = Bill To only (document billing snapshot). Ship To is never mixed into the buyer block.
+        customerAddress: inv.billingAddressSnapshot?.formatted || inv.billingAddress || '',
+        customerCity: inv.billingAddressSnapshot?.city || inv.billingState || '',
+        customerPincode: inv.billingAddressSnapshot?.pincode || '',
+        billingSnapshotStateCode: inv.billingAddressSnapshot?.stateCode || '',
     };
 }
 

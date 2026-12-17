@@ -156,6 +156,17 @@ export function SoBlockCustomerDetails({ so, gstApplicable }) {
                         {so?.billingAddress || so?.shippingAddress || '—'}
                     </td>
                 </tr>
+                {(() => {
+                    const ship = String(so?.shippingAddressSnapshot?.formatted || so?.shippingAddress || '').trim();
+                    const bill = String(so?.billingAddressSnapshot?.formatted || so?.billingAddress || '').trim();
+                    if (!ship || ship === bill) return null;
+                    return (
+                        <tr>
+                            <td style={label}>Ship To:</td>
+                            <td style={{ ...value, lineHeight: 1.4 }}>{ship}</td>
+                        </tr>
+                    );
+                })()}
                 {(so?.customerState || so?.customerStateCode) && (
                     <tr>
                         <td style={label}>State:</td>

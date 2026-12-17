@@ -19,7 +19,7 @@ import ExcelJS from 'exceljs';
 const OUR_STATE_CODE = '27'; // Maharashtra
 const B2CL_THRESHOLD = 100000; // ₹1 Lakh (from Aug 2024)
 
-const STATE_CODE_MAP = {
+export const STATE_CODE_MAP = {
   '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab',
   '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana',
   '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh',
@@ -1581,7 +1581,7 @@ export async function buildEInvoicePayload(invoice, companyProfile) {
 
   const buyerGstin = invoice.customerGstin || 'URP';
   const buyerName = invoice.customerName || '';
-  const buyerStateCode = buyerGstin !== 'URP' ? buyerGstin.substring(0, 2) : (invoice.placeOfSupply || sellerStateCode);
+  const buyerStateCode = buyerGstin !== 'URP' ? buyerGstin.substring(0, 2) : (String(invoice.billingSnapshotStateCode || '').trim() || String(invoice.placeOfSupply || '').substring(0, 2) || sellerStateCode);
   const supplyType = buyerGstin !== 'URP' && buyerStateCode !== sellerStateCode ? 'EXPWP' : 'B2B';
 
   const itemList = (invoice.items || []).map((item, idx) => ({

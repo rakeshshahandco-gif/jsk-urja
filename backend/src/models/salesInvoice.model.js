@@ -101,6 +101,10 @@ const salesInvoiceSchema = new mongoose.Schema({
     shippingCountry: { type: String, default: '' },
     shippingGstin: { type: String, default: '' },
     shippingPhone: { type: String, default: '' },
+    // Immutable-by-design document snapshots (server-sanitised; never re-read from Customer Master)
+    billingAddressSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    shippingAddressSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    shippingAddressSource: { type: String, default: '' }, // Billing | Secondary | Saved | OneTime | Document | Legacy
 
     // Seller (Our Company) Info
     sellerName: { type: String, default: 'JSK URJA' },

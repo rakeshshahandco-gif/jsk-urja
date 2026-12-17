@@ -721,7 +721,7 @@ export default function SalesInvoiceDetailPage() {
                                 <div>
                                     <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', color: '#94a3b8', marginBottom: 8 }}>Shipped To</div>
                                     <div style={{ fontSize: 15, fontWeight: 800 }}>{inv.customerName}</div>
-                                    <div style={{ fontSize: 13, color: '#334155', marginTop: 5, whiteSpace: 'pre-wrap' }}>{inv.shippingAddress || inv.billingAddress}</div>
+                                    <div style={{ fontSize: 13, color: '#334155', marginTop: 5, whiteSpace: 'pre-wrap' }}>{inv.shippingAddressSnapshot?.formatted || inv.shippingAddress || inv.billingAddress}</div>
                                     {(inv.shippingGstin || inv.customerGstin) && <div style={{ fontSize: 12, marginTop: 5 }}><strong>GSTIN:</strong> {inv.shippingGstin || inv.customerGstin}</div>}
                                 </div>
                             )}

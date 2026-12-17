@@ -2,6 +2,7 @@ import React from 'react';
 import InvoiceBarcodeBlock from '@/components/invoice/InvoiceBarcodeBlock';
 import { GOLDEN_INVOICE_FORMAT_VERSION, GOLDEN_INVOICE_USABLE_WIDTH_MM } from '@/constants/goldenInvoiceFormat.constants';
 import { documentLogoImgProps } from '@/config/documentBranding';
+import { billToStatePair, shipToStatePair, formatStatePair } from '../print/statePair';
 
 /**
  * LOCKED GOLDEN SALES INVOICE FORMAT — Based on approved JSK reference image
@@ -194,19 +195,19 @@ export default function SalesInvoiceBuiltinPrint({
                                     <div className="si-builtin-split2-left">
                                         <div className="si-builtin-label">Bill To (Buyer):</div>
                                         <div className="si-builtin-party-name">{inv.customerName}</div>
-                                        <div className="si-builtin-party-addr">{inv.billingAddress}</div>
+                                        <div className="si-builtin-party-addr">{inv.billingAddressSnapshot?.formatted || inv.billingAddress}</div>
                                         <div className="si-builtin-party-gst">
                                             {inv.customerGstin && <div><strong>GSTIN:</strong> {inv.customerGstin}</div>}
-                                            <div><strong>State:</strong> {inv.billingState} ({inv.billingStateCode})</div>
+                                            <div><strong>State:</strong> {formatStatePair(billToStatePair(inv))}</div>
                                         </div>
                                     </div>
                                     <div className="si-builtin-split2-right">
                                         <div className="si-builtin-label">Ship To (Consignee):</div>
                                         <div className="si-builtin-party-name">{inv.customerName}</div>
-                                        <div className="si-builtin-party-addr">{inv.shippingAddress || inv.billingAddress}</div>
+                                        <div className="si-builtin-party-addr">{inv.shippingAddressSnapshot?.formatted || inv.shippingAddress || inv.billingAddressSnapshot?.formatted || inv.billingAddress}</div>
                                         <div className="si-builtin-party-gst">
                                             {(inv.shippingGstin || inv.customerGstin) && <div><strong>GSTIN:</strong> {inv.shippingGstin || inv.customerGstin}</div>}
-                                            <div><strong>State:</strong> {inv.shippingState || inv.billingState} ({inv.shippingStateCode || inv.billingStateCode})</div>
+                                            <div><strong>State:</strong> {formatStatePair(shipToStatePair(inv))}</div>
                                         </div>
                                     </div>
                                 </div>

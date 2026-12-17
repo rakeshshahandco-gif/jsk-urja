@@ -15,6 +15,7 @@ import { scanEntryApi } from '@/services/scanEntryApi';
 import gridStyles from '@/features/sales/styles/salesOrderItemGrid.module.scss';
 import api from '@/services/api';
 import GstinStatusWarningModal from '@/features/sales/components/GstinStatusWarningModal';
+import DocumentAddressPanel, { loadCustomerAddressDefaults, shippingStateRequired, SHIPPING_STATE_MESSAGE } from './components/DocumentAddressPanel';
 import { useAuth } from '@/hooks/useAuth';
 import { lookupCustomerPrice } from '@/features/sales/customerPriceList/lookupCustomerPrice';
 import CustomerPriceSuggestionPanel from '@/features/sales/customerPriceList/CustomerPriceSuggestionPanel';
@@ -217,6 +218,8 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
         billingState: '',
         billingStateCode: '',
         shippingAddress: '',
+        shippingAddressSnapshot: null,
+        shippingAddressSource: '',
         shippingCity: '',
         shippingState: '',
         shippingStateCode: '',
@@ -372,6 +375,9 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                 billingState: so.customerState || '',
                 billingStateCode: so.customerStateCode || '',
                 shippingAddress: so.shippingAddress || '',
+                // Ship To defaults to the Sales Order snapshot (editable for this invoice only)
+                shippingAddressSnapshot: so.shippingAddressSnapshot || null,
+                shippingAddressSource: so.shippingAddressSource || '',
                 gstType: so.gstType || 'CGST / SGST',
                 gstApplicable: so.gstApplicable !== undefined ? so.gstApplicable : true,
                 buyerOrderNo: so.customerPO || '',
@@ -604,6 +610,9 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                     incentiveValue: 0,
                 }
             }));
+            // Bill To = Customer Master primary; Ship To = default shipping / Secondary / Billing (read-only lookup)
+            const addr = await loadCustomerAddressDefaults(customerId);
+            if (addr) setForm(p => ({ ...p, ...addr }));
             await resolveGstForForm({
                 customerId,
                 gstin: fullCustomer.gstin || fullCustomer.gstNumber || '',
@@ -715,6 +724,11 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
             submitLockRef.current = false;
             setSaving(false);
             return toast.error('Customer name is required');
+        }
+        if (shippingStateRequired(form.shippingAddressSource, form.shippingAddressSnapshot)) {
+            submitLockRef.current = false;
+            setSaving(false);
+            return toast.error(SHIPPING_STATE_MESSAGE);
         }
         if (form.items.some(i => !i.itemName || !i.qty || !i.rate)) {
             submitLockRef.current = false;
@@ -991,6 +1005,26 @@ export default function SalesInvoiceFormPage({ listMode = 'invoice' }) {
                         {form.customerGstin && <div style={{ fontSize: 10, color: '#64748b', marginTop: 4, fontWeight: 600 }}>GSTIN: {form.customerGstin}</div>}
                     </Field>
                 </div>
+
+                {form.customerId && (
+                    <div style={{ marginBottom: 16 }}>
+                        <DocumentAddressPanel
+                            customerId={form.customerId}
+                            billingText={form.billingAddress}
+                            billingStateName={form.billingState}
+                            shippingText={form.shippingAddress}
+                            shippingSnapshot={form.shippingAddressSnapshot}
+                            shippingSource={form.shippingAddressSource}
+                            billingFromMaster={!soId}
+                            onChangeShipping={(snap, source) => setForm(p => ({
+                                ...p,
+                                shippingAddressSnapshot: snap,
+                                shippingAddressSource: source,
+                                shippingAddress: snap?.formatted || p.shippingAddress,
+                            }))}
+                        />
+                    </div>
+                )}
 
                 <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16, marginBottom: 16 }}>
                     {/* Secondary Details (Compact) */}

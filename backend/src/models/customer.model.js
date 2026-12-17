@@ -143,6 +143,20 @@ const customerSchema = mongoose.Schema(
             trim: true,
             default: "",
         },
+        // Optional saved shipping addresses (additive; existing customers need no migration).
+        // The Primary address stays the Billing address; Factory/Secondary stays `additionalAddress`.
+        shippingAddresses: [{
+            label: { type: String, trim: true, default: '' },
+            address: { type: String, trim: true, default: '' },
+            city: { type: String, trim: true, default: '' },
+            district: { type: String, trim: true, default: '' },
+            state: { type: String, trim: true, default: '' },
+            stateCode: { type: String, trim: true, default: '' },
+            pincode: { type: String, trim: true, default: '' },
+            contactPerson: { type: String, trim: true, default: '' },
+            phone: { type: String, trim: true, default: '' },
+            isDefaultShipping: { type: Boolean, default: false },
+        }],
         pincode: {
             type: String,
             trim: true,
