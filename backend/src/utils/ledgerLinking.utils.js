@@ -84,6 +84,68 @@ export const findMatchingLedger = async ({ name, city, gstin, pan, mobile, email
     return null;
 };
 
+const isCustomerTypeLedger = (l) =>
+    !!l && (l.type === 'Customer' || l.referenceModel === 'Customer' || l.isCustomer === true);
+const isUsableLedger = (l) => !!l && l.status !== 'Inactive' && l.isDeleted !== true;
+
+/**
+ * AUTHORITATIVE, READ-ONLY customer -> accounting ledger resolution.
+ * Used by BOTH the Ledger Linking Utility (preview/apply) and Receipt Entry, so they can never disagree.
+ * Never creates or modifies anything.
+ *
+ * Order:
+ *   1. customer.ledgerId  -> the exact stored ledger, if it exists in this company, is Customer-type and active.
+ *      (It stays valid even when the ledger's back-reference points to another/deleted duplicate customer.)
+ *   2. a Customer ledger whose referenceId is this customer.
+ *   3. an existing Customer ledger matched by GSTIN / exact name / normalized name (findMatchingLedger).
+ *
+ * Returns { ledger, source, ownership, staleReason }.
+ *   source: 'stored-ledgerId' | 'reference-match' | 'gstin-or-name-match' | null
+ *   ownership (stored-ledgerId only): 'self' | 'unreferenced' | 'deleted-customer' | 'other-active-customer'
+ */
+export const resolveCustomerLedger = async (customer) => {
+    if (!customer) return { ledger: null, source: null, ownership: null, staleReason: 'customer-not-found' };
+
+    let staleReason = null;
+
+    if (customer.ledgerId) {
+        const stored = await AccountLedger.findById(customer.ledgerId).lean();
+        if (!stored) staleReason = 'stored-ledger-not-found-in-company';
+        else if (!isCustomerTypeLedger(stored)) staleReason = 'stored-ledger-not-customer-type';
+        else if (!isUsableLedger(stored)) staleReason = 'stored-ledger-inactive';
+        else {
+            let ownership = 'self';
+            if (!stored.referenceId) {
+                ownership = 'unreferenced';
+            } else if (String(stored.referenceId) !== String(customer._id)) {
+                const CustomerModel = mongoose.models.Customer || (await import('../models/customer.model.js')).default;
+                const owner = await CustomerModel.findById(stored.referenceId).select('isDeleted').lean();
+                ownership = !owner || owner.isDeleted ? 'deleted-customer' : 'other-active-customer';
+            }
+            return { ledger: stored, source: 'stored-ledgerId', ownership, staleReason: null };
+        }
+    }
+
+    if (customer._id) {
+        const byRef = await AccountLedger.findOne({ referenceId: customer._id, referenceModel: 'Customer' }).lean();
+        if (byRef && isUsableLedger(byRef)) {
+            return { ledger: byRef, source: 'reference-match', ownership: 'self', staleReason };
+        }
+    }
+
+    const matched = await findMatchingLedger({
+        name: customer.company || customer.customerName,
+        city: customer.city || '',
+        gstin: customer.gstNumber || '',
+        type: 'Customer',
+    });
+    if (matched && isUsableLedger(matched)) {
+        return { ledger: matched, source: 'gstin-or-name-match', ownership: null, staleReason };
+    }
+
+    return { ledger: null, source: null, ownership: null, staleReason: staleReason || 'no-ledger-found' };
+};
+
 /**
  * Creates and/or links a ledger for a Customer or Supplier
  */

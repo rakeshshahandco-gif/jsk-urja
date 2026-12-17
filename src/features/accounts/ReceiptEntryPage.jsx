@@ -7,7 +7,7 @@ import { Plus, Trash2, Save, Layers, AlertTriangle, AlertCircle } from 'lucide-r
 import {
     getVoucherTypes, getCashBankAccounts, getLedgers, getAccountGroups,
     createVoucher, createLedger, getVoucher, updateVoucher,
-    autoLinkSingleLedger
+    autoLinkSingleLedger, resolveCustomerLedger
 } from '@/services/accountApi';
 import BillAdjustmentPopup from './components/BillAdjustmentPopup';
 import LedgerForm from './components/LedgerForm';
@@ -100,6 +100,9 @@ const ReceiptEntryPage = () => {
     const [voucherTypes, setVoucherTypes] = useState([]);
     const [cashBankAccounts, setCashBankAccounts] = useState([]);
     const [ledgers, setLedgers] = useState([]);
+    // Authoritative customer ledger from the backend resolver (same logic as the Ledger Linking Utility).
+    // undefined = not requested / still resolving, null = resolver found nothing, {id,name} = resolved
+    const [resolvedPartyLedger, setResolvedPartyLedger] = useState(undefined);
     const [groups, setGroups] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -294,9 +297,31 @@ const ReceiptEntryPage = () => {
         };
     }, [companyLoading, selectedCompany?._id, id, isEdit, navigate]);
 
+    // Resolve the customer's accounting ledger on the backend when the navigation state did not carry one
+    useEffect(() => {
+        const customerId = location.state?.customerId;
+        if (!customerId || location.state?.ledgerId) {
+            setResolvedPartyLedger(undefined);
+            return undefined;
+        }
+        let cancelled = false;
+        setResolvedPartyLedger(undefined);
+        resolveCustomerLedger(customerId)
+            .then((r) => {
+                if (cancelled) return;
+                setResolvedPartyLedger(r?.found && r.ledgerId ? { id: r.ledgerId, name: r.ledgerName } : null);
+            })
+            .catch(() => {
+                if (!cancelled) setResolvedPartyLedger(null); // fall back to the local lookup below
+            });
+        return () => { cancelled = true; };
+    }, [location.state?.customerId, location.state?.ledgerId]);
+
     // Effect for handling incoming state (e.g. from Sales Invoice)
     useEffect(() => {
         if (!location.state?.invoiceId && !location.state?.customerId) return;
+        // Wait for the authoritative backend resolution before falling back to loose local matching
+        if (location.state?.customerId && !location.state?.ledgerId && resolvedPartyLedger === undefined) return;
 
         const defaultAmount = location.state?.amount || 0;
         const defaultInvoiceNo = location.state?.invoiceNumber;
@@ -307,6 +332,11 @@ const ReceiptEntryPage = () => {
         // Try to find the correct ledger in our loaded list
         let targetLedgerId = location.state?.ledgerId || '';
         let targetLedgerName = location.state?.ledgerName || '';
+
+        if (!targetLedgerId && resolvedPartyLedger?.id) {
+            targetLedgerId = resolvedPartyLedger.id;
+            targetLedgerName = resolvedPartyLedger.name;
+        }
 
         if (!targetLedgerId && ledgers.length > 0) {
             // Match by referenceId (CustomerId) and ensure it's a Customer ledger
@@ -382,7 +412,7 @@ const ReceiptEntryPage = () => {
                 }],
             };
         });
-    }, [location.state, ledgers, fromInvoice]);
+    }, [location.state, ledgers, fromInvoice, resolvedPartyLedger]);
 
     useEffect(() => {
         if (!location.state?.tallyPrefill || !location.state?.ledgerId || !ledgers?.length) return;

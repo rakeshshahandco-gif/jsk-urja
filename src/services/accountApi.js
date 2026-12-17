@@ -23,6 +23,10 @@ export const initializeAccounts = () =>
 export const getLedgers = (params = {}) =>
     apiClient.get('/accounts/masters/ledgers', { params }).then(r => r.data.data);
 
+/** Authoritative customer -> ledger (same resolver as the Ledger Linking Utility). Read-only. */
+export const resolveCustomerLedger = (customerId) =>
+    apiClient.get(`/accounts/masters/ledger-link/customer/${customerId}`).then(r => r.data.data);
+
 export const createLedger = (data) =>
     apiClient.post('/accounts/masters/ledgers', data).then(r => r.data.data);
 

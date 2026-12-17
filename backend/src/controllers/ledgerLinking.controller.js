@@ -6,7 +6,7 @@ import Customer from '../models/customer.model.js';
 import { Supplier } from '../models/supplier.model.js';
 import { CashBankAccount } from '../models/cashBankAccount.model.js';
 import { AccountLedger } from '../models/accountLedger.model.js';
-import { findMatchingLedger, autoLinkEntityLedger, autoLinkCashBankLedger, normalizeName } from '../utils/ledgerLinking.utils.js';
+import { findMatchingLedger, autoLinkEntityLedger, autoLinkCashBankLedger, normalizeName, resolveCustomerLedger } from '../utils/ledgerLinking.utils.js';
 import mongoose from 'mongoose';
 
 /**
@@ -50,9 +50,13 @@ export const previewAutoLink = asyncHandler(async (req, res) => {
         const mobile = primaryContact?.mobile || '';
         const email = c.companyEmail || primaryContact?.email || '';
 
+        // Same authoritative resolver Receipt Entry uses: "linked" == stored ledgerId points to a real, usable Customer ledger
         if (c.ledgerId && c.ledgerId.toString() !== '') {
-            results.summary.customersAlreadyLinked++;
-            continue;
+            const resolved = await resolveCustomerLedger(c);
+            if (resolved.source === 'stored-ledgerId') {
+                results.summary.customersAlreadyLinked++;
+                continue;
+            }
         }
 
         const match = await findMatchingLedger({
@@ -130,14 +134,17 @@ export const previewAutoLink = asyncHandler(async (req, res) => {
  * Apply auto-linking for all customers and suppliers
  */
 export const applyAutoLink = asyncHandler(async (req, res) => {
-    const customers = await Customer.find({ 
-        isDeleted: { $ne: true }, 
-        $or: [
-            { ledgerId: null },
-            { ledgerId: { $exists: false } },
-            { ledgerId: "" }
-        ]
-    });
+    // Same selection as the preview: no ledgerId, OR a stored ledgerId the shared resolver rejects (stale/inactive/wrong type)
+    const customerCandidates = await Customer.find({ isDeleted: { $ne: true } });
+    const customers = [];
+    for (const cand of customerCandidates) {
+        if (!cand.ledgerId || cand.ledgerId.toString() === '') {
+            customers.push(cand);
+            continue;
+        }
+        const resolved = await resolveCustomerLedger(cand);
+        if (resolved.source !== 'stored-ledgerId') customers.push(cand);
+    }
     const suppliers = await Supplier.find({ 
         isDeleted: { $ne: true }, 
         $or: [
@@ -186,6 +193,31 @@ export const applyAutoLink = asyncHandler(async (req, res) => {
     }
 
     res.json(new ApiResponse(200, stats, 'Auto-linking completed'));
+});
+
+/**
+ * READ-ONLY: authoritative ledger for a customer (same resolver as the preview/apply utility).
+ * Used by Receipt Entry. Never creates or changes a ledger.
+ */
+export const resolveCustomerLedgerForEntry = asyncHandler(async (req, res) => {
+    const { customerId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(customerId)) {
+        throw new ApiError(httpStatus.BAD_REQUEST, 'Invalid customer id');
+    }
+    const customer = await Customer.findById(customerId).lean();
+    if (!customer) throw new ApiError(httpStatus.NOT_FOUND, 'Customer not found');
+
+    const { ledger, source, ownership, staleReason } = await resolveCustomerLedger(customer);
+    const data = ledger
+        ? {
+            found: true,
+            ledgerId: ledger._id,
+            ledgerName: ledger.name,
+            source,
+            ownership,
+        }
+        : { found: false, ledgerId: null, ledgerName: null, source: null, reason: staleReason };
+    res.json(new ApiResponse(200, data, 'Customer ledger resolved'));
 });
 
 /**
