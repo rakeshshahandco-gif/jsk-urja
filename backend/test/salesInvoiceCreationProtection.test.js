@@ -129,3 +129,17 @@ describe('No hidden automatic Sales Invoice creation', () => {
         assert.ok(blockPos > 0 && numberPos > blockPos, 'qty block must run before series allocation');
     });
 });
+
+describe('Tax Invoice form series eligibility (Estimate + Tax Invoice; no Credit Note)', () => {
+    it('SalesInvoiceFormPage does not auto-inherit Estimate on Tax Invoice mode; intentional Estimate flagged', () => {
+        const formPath = path.join(__dirname, '../../src/features/sales/SalesInvoiceFormPage.jsx');
+        const src = fs.readFileSync(formPath, 'utf8');
+        assert.match(src, /does not auto-inherit Estimate/i);
+        assert.match(src, /mayInheritSeries = isEstimateForm[\s\S]*?: !soSeriesIsEstimate/);
+        assert.match(src, /isInvoiceFormEligibleSeries/);
+        assert.match(src, /dt === 'Credit Note'/);
+        assert.match(src, /creatingEstimate \? 'estimate' : 'tax_invoice'/);
+        assert.match(src, /estimateOnly: creatingEstimate \? true : undefined/);
+        assert.match(src, /\/sales\/estimates\/new/);
+    });
+});

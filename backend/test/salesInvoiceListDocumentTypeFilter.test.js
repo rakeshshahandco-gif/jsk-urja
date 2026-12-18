@@ -62,12 +62,17 @@ describe('Sales Invoice list Document Type filter (listing only)', () => {
         assert.match(ctrl, /documentType: \{ \$in: \['Credit Note', 'Debit Note', 'Delivery Challan'\] \}/);
     });
 
-    it('5. Tax Invoice CREATE form still hides Estimate series (non-regression)', () => {
+    it('5. Tax Invoice CREATE form shows Estimate + Tax Invoice; hides Credit Note / Debit / Challan', () => {
         const form = readFe('features/sales/SalesInvoiceFormPage.jsx');
-        assert.match(form, /isEstimateSeriesDoc/);
+        assert.match(form, /isSeparateModuleSeriesDoc/);
+        assert.match(form, /isInvoiceFormEligibleSeries/);
+        assert.match(form, /dt === 'Credit Note'/);
         assert.match(
             form,
-            /isEstimateForm[\s\S]*?all\.filter\(isEstimateSeriesDoc\)[\s\S]*?all\.filter\(\(x\) => !isEstimateSeriesDoc\(x\)\)/,
+            /isEstimateForm[\s\S]*?all\.filter\(isEstimateSeriesDoc\)[\s\S]*?all\.filter\(isInvoiceFormEligibleSeries\)/,
         );
+        assert.doesNotMatch(form, /<option value="Credit Note">Credit Note<\/option>/);
+        assert.match(form, /creatingEstimate \? 'estimate' : 'tax_invoice'/);
+        assert.match(form, /estimateOnly: creatingEstimate \? true : undefined/);
     });
 });
