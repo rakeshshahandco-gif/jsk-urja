@@ -746,7 +746,14 @@ export const getSalesInvoices = asyncHandler(async (req, res) => {
         filter.isDeleted = true;
     }
 
-    if (paymentStatus) filter.paymentStatus = paymentStatus;
+    // Single value or multi-select (comma-separated / repeated query keys) → OR match via $in.
+    if (paymentStatus) {
+        const allowedPay = new Set(['Unpaid', 'Partially Paid', 'Paid', 'Cancelled']);
+        const rawStatuses = Array.isArray(paymentStatus) ? paymentStatus : String(paymentStatus).split(',');
+        const statuses = [...new Set(rawStatuses.map((s) => String(s || '').trim()).filter((s) => allowedPay.has(s)))];
+        if (statuses.length === 1) filter.paymentStatus = statuses[0];
+        else if (statuses.length > 1) filter.paymentStatus = { $in: statuses };
+    }
     if (paymentType) filter.paymentType = paymentType;
     if (customerId) filter.customerId = customerId;
     if (req.query.status) filter.status = req.query.status;

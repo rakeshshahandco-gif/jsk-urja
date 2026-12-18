@@ -23,6 +23,150 @@ function getInvoiceLoadErrorMessage(err) {
     return err.response?.data?.message || `Failed to load invoices (${err.response.status})`;
 }
 
+const PAYMENT_STATUS_OPTIONS = ['Unpaid', 'Partially Paid', 'Paid', 'Cancelled'];
+
+/** Normalize persisted filter: legacy string → array; unknown values dropped. Empty = All. */
+function normalizePayFilter(raw) {
+    if (Array.isArray(raw)) {
+        return PAYMENT_STATUS_OPTIONS.filter((s) => raw.includes(s));
+    }
+    if (typeof raw === 'string' && raw.trim()) {
+        const parts = raw.split(',').map((s) => s.trim());
+        return PAYMENT_STATUS_OPTIONS.filter((s) => parts.includes(s));
+    }
+    return [];
+}
+
+function payFilterLabel(selected) {
+    if (!selected.length) return 'All Payment Status';
+    return selected.join(' + ');
+}
+
+function PaymentStatusMultiFilter({ value, onChange }) {
+    const [open, setOpen] = useState(false);
+    const rootRef = useRef(null);
+    const selected = normalizePayFilter(value);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const onDoc = (e) => {
+            if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+        };
+        document.addEventListener('mousedown', onDoc);
+        return () => document.removeEventListener('mousedown', onDoc);
+    }, [open]);
+
+    const toggle = (status) => {
+        const next = selected.includes(status)
+            ? selected.filter((s) => s !== status)
+            : [...selected, status];
+        onChange(next);
+    };
+
+    return (
+        <div ref={rootRef} style={{ position: 'relative' }}>
+            <button
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                aria-label="Payment Status"
+                title={payFilterLabel(selected)}
+                style={{
+                    padding: '7px 12px',
+                    background: '#fff',
+                    border: '1px solid #d1d5db',
+                    borderRadius: 7,
+                    color: '#374151',
+                    fontSize: 13,
+                    outline: 'none',
+                    cursor: 'pointer',
+                    fontWeight: selected.length ? 600 : 400,
+                    maxWidth: 280,
+                    minWidth: 160,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    textAlign: 'left',
+                }}
+            >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                    {payFilterLabel(selected)}
+                </span>
+                <span style={{ fontSize: 10, color: '#9ca3af' }}>▼</span>
+            </button>
+            {open && (
+                <div
+                    role="listbox"
+                    aria-multiselectable="true"
+                    style={{
+                        position: 'absolute',
+                        top: 'calc(100% + 4px)',
+                        left: 0,
+                        zIndex: 40,
+                        minWidth: 220,
+                        background: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: 8,
+                        boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
+                        padding: 6,
+                    }}
+                >
+                    <button
+                        type="button"
+                        onClick={() => { onChange([]); setOpen(false); }}
+                        style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '7px 10px',
+                            border: 'none',
+                            background: selected.length === 0 ? '#f1f5f9' : 'transparent',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#64748b',
+                            marginBottom: 2,
+                        }}
+                    >
+                        All Payment Status / Clear
+                    </button>
+                    {PAYMENT_STATUS_OPTIONS.map((status) => {
+                        const checked = selected.includes(status);
+                        return (
+                            <label
+                                key={status}
+                                role="option"
+                                aria-selected={checked}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    padding: '7px 10px',
+                                    borderRadius: 6,
+                                    cursor: 'pointer',
+                                    fontSize: 13,
+                                    color: '#374151',
+                                    background: checked ? '#f8fafc' : 'transparent',
+                                    fontWeight: checked ? 600 : 400,
+                                }}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggle(status)}
+                                    style={{ width: 14, height: 14, accentColor: '#2563eb' }}
+                                />
+                                {status}
+                            </label>
+                        );
+                    })}
+                </div>
+            )}
+        </div>
+    );
+}
+
 const PAY_COLORS = {
     'Unpaid': { color: '#d97706', bg: '#fffbeb', border: '#fcd34d' },
     'Partially Paid': { color: '#2563eb', bg: '#eff6ff', border: '#93c5fd' },
@@ -85,14 +229,15 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
         isEstimateList ? 'sales-estimates' : 'sales-invoices',
         {
         search: '',
-        payFilter: '',
+        payFilter: [],
         seriesFilter: '',
         // Listing-only: All | tax_invoice | estimate (create form series protection unchanged)
         documentTypeFilter: 'all',
         viewMode: 'all'
     });
     
-    const { search, payFilter, seriesFilter, viewMode, documentTypeFilter: rawDocType } = filters;
+    const { search, payFilter: rawPayFilter, seriesFilter, viewMode, documentTypeFilter: rawDocType } = filters;
+    const payFilter = useMemo(() => normalizePayFilter(rawPayFilter), [rawPayFilter]);
     const documentTypeFilter = isEstimateList
         ? 'estimate'
         : (rawDocType === 'tax_invoice' || rawDocType === 'estimate' ? rawDocType : 'all');
@@ -133,7 +278,8 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
 
         getSalesInvoices({
             search: debouncedSearch,
-            paymentStatus: payFilter,
+            // Empty = All; multi-select sent as comma-separated OR match on the server
+            paymentStatus: payFilter.length ? payFilter.join(',') : undefined,
             // All Series / invalid-stale series → omit param entirely (never send leftover id)
             series: effectiveSeriesFilter || undefined,
             view: viewMode,
@@ -231,7 +377,7 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                 ? { ...row, paymentStatus: s.invoice.paymentStatus, paidAmount: s.figures.paidAmount }
                 : row)));
         }
-        if (payFilter) load(); // a status filter may now exclude/include the row
+        if (payFilter.length) load(); // a status filter may now exclude/include the row
     };
 
     const handleDelete = (e, inv) => {
@@ -361,11 +507,10 @@ export default function SalesInvoiceListPage({ listMode = 'invoice' }) {
                     <option value="">All Series</option>
                     {seriesOptions.map(s => <option key={s._id} value={s._id}>{s.seriesName}</option>)}
                 </select>
-                <select value={payFilter} onChange={e => setFilter('payFilter', e.target.value)}
-                    style={{ padding: '7px 12px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 7, color: '#374151', fontSize: 13, outline: 'none', cursor: 'pointer' }}>
-                    <option value="">All Payment Status</option>
-                    {['Unpaid', 'Partially Paid', 'Paid', 'Cancelled'].map(s => <option key={s}>{s}</option>)}
-                </select>
+                <PaymentStatusMultiFilter
+                    value={payFilter}
+                    onChange={(next) => setFilter('payFilter', normalizePayFilter(next))}
+                />
 
                 <button onClick={resetFilters}
                     style={{ 
