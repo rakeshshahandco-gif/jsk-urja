@@ -44,12 +44,15 @@ export const exportBOMList = async (params) => {
     return response.data;
 };
 
-export const exportBOM = async (id) => {
-    const response = await api.get(`/boms/${id}/export`, { responseType: 'blob' });
+export const exportBOM = async (id, includeCost = false) => {
+    const response = await api.get(`/boms/${id}/export`, {
+        params: { includeCost },
+        responseType: 'blob'
+    });
     return response.data;
 };
 
-export const downloadBOMPDF = async (id, includeCost = true) => {
+export const downloadBOMPDF = async (id, includeCost = false) => {
     const response = await api.get(`/boms/${id}/pdf`, { 
         params: { includeCost },
         responseType: 'blob' 

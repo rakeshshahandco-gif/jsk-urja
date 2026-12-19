@@ -34,7 +34,7 @@ export const APP_MODULES = [
             { id: 'item_images', name: 'Item Images (Textile)', actions: ['view', 'upload', 'delete', 'download'] },
             { id: 'item_types', name: 'Item Types', actions: ['view', 'manage'] },
             { id: 'item_groups', name: 'Item Groups', actions: ['view', 'manage'] },
-            { id: 'bom', name: 'Bill of Materials (BOM)', actions: ['view', 'add', 'edit', 'delete', 'print', 'export'] },
+            { id: 'bom', name: 'Bill of Materials (BOM)', actions: ['view', 'add', 'edit', 'delete', 'print', 'export', 'view_costing'] },
             { id: 'raw_material_report', name: 'Raw Material Stock Report', actions: ['view', 'export'] },
             { id: 'finished_goods_report', name: 'Finished Goods Stock Report', actions: ['view', 'export'] },
             { id: 'stock_ledger', name: 'Stock Movement Ledger', actions: ['view', 'export'] }

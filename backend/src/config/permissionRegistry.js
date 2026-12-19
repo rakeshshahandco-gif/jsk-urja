@@ -314,7 +314,7 @@ export const PERMISSION_REGISTRY = [
                 { id: 'delete', label: 'Delete', type: 'boolean' },
                 { id: 'download', label: 'Download', type: 'boolean' },
             ] },
-            { id: 'bom', name: 'BOM (Bill of Materials)', actions: [...EXTENDED_ACTIONS] },
+            { id: 'bom', name: 'BOM (Bill of Materials)', actions: [...EXTENDED_ACTIONS, { id: 'view_costing', label: 'View BOM Costing', type: 'boolean' }] },
             { id: 'raw_material_report', name: 'Raw Material Stock Report', actions: [{ id: 'view', label: 'View', type: 'boolean' }, { id: 'export', label: 'Export', type: 'boolean' }] },
             { id: 'finished_goods_report', name: 'Finished Goods Stock Report', actions: [{ id: 'view', label: 'View', type: 'boolean' }, { id: 'export', label: 'Export', type: 'boolean' }] },
             { id: 'stock_ledger', name: 'Stock Movement Ledger', actions: [{ id: 'view', label: 'View', type: 'boolean' }, { id: 'export', label: 'Export', type: 'boolean' }] }

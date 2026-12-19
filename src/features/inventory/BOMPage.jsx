@@ -17,13 +17,14 @@ import {
     Filter as FilterIcon,
     Upload,
     FileText,
-    Save,
-    EyeOff
+    Save
 } from 'lucide-react';
 import { getBOMs, deleteBOM, exportBOMTemplate, importBOMsExcel, exportBOMList, downloadBOMPDF } from '@/services/bomApi';
 import { PATHS } from '@/routes/paths';
 import { useToast } from '@/components/ui/Toast';
 import { BrandedLoader } from '@/components/ui';
+import { useAuth } from '@/hooks/useAuth';
+import { canSelectBomCosting } from '@/features/inventory/print/bomPrintUtils';
 
 const s = {
     page: { background: '#f8fafc', minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif", color: '#1e293b' },
@@ -65,6 +66,9 @@ const s = {
 const BOMPage = () => {
     const navigate = useNavigate();
     const { addToast } = useToast();
+    const { hasPermission } = useAuth();
+    const canViewCosting = canSelectBomCosting(hasPermission);
+    const [includeCost, setIncludeCost] = useState(false);
     const [boms, setBoms] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isImporting, setIsImporting] = useState(false);
@@ -161,16 +165,28 @@ const BOMPage = () => {
         }
     };
 
-    const handleDownloadPDF = async (id, bomNumber, includeCost) => {
+    const includeCostOutput = Boolean(canViewCosting && includeCost);
+
+    const handleDownloadPDF = async (id, bomNumber) => {
         try {
-            const data = await downloadBOMPDF(id, includeCost);
+            const data = await downloadBOMPDF(id, includeCostOutput);
+            if (data instanceof Blob && data.type === 'application/json') {
+                const text = await data.text();
+                try {
+                    const err = JSON.parse(text);
+                    addToast(err.message || 'PDF generation failed', 'error');
+                } catch {
+                    addToast('PDF generation failed', 'error');
+                }
+                return;
+            }
             const blob = new Blob([data], { type: 'application/pdf' });
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `${bomNumber}_${includeCost ? 'Full' : 'Specification'}.pdf`;
+            a.download = `${bomNumber}_${includeCostOutput ? 'Costing' : 'Production'}.pdf`;
             a.click();
-            addToast(`PDF ${includeCost ? 'Full' : 'Specification'} downloaded`, 'success');
+            addToast(`PDF ${includeCostOutput ? 'Costing' : 'Production'} downloaded`, 'success');
         } catch (error) {
             addToast('PDF generation failed', 'error');
         }
@@ -201,6 +217,16 @@ const BOMPage = () => {
                     <button onClick={handleExportTemplate} style={{ ...s.btn, ...s.whiteBtn }}>
                         <FileText size={16} /> Template
                     </button>
+                    <select
+                        value={includeCostOutput ? 'with' : 'without'}
+                        onChange={(e) => setIncludeCost(e.target.value === 'with')}
+                        disabled={!canViewCosting}
+                        title="BOM output format"
+                        style={{ ...s.select, minWidth: 210 }}
+                    >
+                        {canViewCosting ? <option value="with">With Amount — Costing BOM</option> : null}
+                        <option value="without">Without Amount — Production BOM</option>
+                    </select>
                     <button onClick={handleExportList} style={{ ...s.btn, ...s.whiteBtn }}>
                         <Save size={16} /> Export List
                     </button>
@@ -265,7 +291,7 @@ const BOMPage = () => {
                                 <th style={s.th}>Type</th>
                                 <th style={s.th}>Version</th>
                                 <th style={s.th}>Quantity</th>
-                                <th style={s.th}>Unit Cost</th>
+                                {canViewCosting ? <th style={s.th}>Unit Cost</th> : null}
                                 <th style={s.th}>Status</th>
                                 <th style={{ ...s.th, textAlign: 'right' }}>Actions</th>
                             </tr>
@@ -273,11 +299,11 @@ const BOMPage = () => {
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan="8" style={{ padding: '40px' }}><BrandedLoader size={120} /></td>
+                                    <td colSpan={canViewCosting ? 8 : 7} style={{ padding: '40px' }}><BrandedLoader size={120} /></td>
                                 </tr>
                             ) : boms.length === 0 ? (
                                 <tr>
-                                    <td colSpan="8" style={{ padding: '80px 24px', textAlign: 'center', color: '#94a3b8' }}>
+                                    <td colSpan={canViewCosting ? 8 : 7} style={{ padding: '80px 24px', textAlign: 'center', color: '#94a3b8' }}>
                                         <div style={{ fontSize: 40, marginBottom: 12 }}>📦</div>
                                         <div style={{ fontSize: 15, fontWeight: 500 }}>No BOMs found</div>
                                         <p style={{ margin: '4px 0 20px', fontSize: 13 }}>Create your first production recipe to see it here.</p>
@@ -314,9 +340,11 @@ const BOMPage = () => {
                                     <td style={s.td}>
                                         <span style={{ fontWeight: 600 }}>{bom.productionQuantity} {bom.finishedProductId?.uom || 'NOS'}</span>
                                     </td>
+                                    {canViewCosting ? (
                                     <td style={s.td}>
                                         <span style={{ fontSize: 14, fontWeight: 800, color: '#10b981' }}>₹{bom.finalProductionCostPerUnit?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                     </td>
+                                    ) : null}
                                     <td style={s.td}>
                                         <span style={s.badge(bom.status)}>
                                             {getStatusIcon(bom.status)}
@@ -327,17 +355,10 @@ const BOMPage = () => {
                                         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                                             <button
                                                 style={{ ...s.actionBtn, color: '#2563eb', gap: 4, padding: '6px 8px' }}
-                                                onClick={(e) => { e.stopPropagation(); handleDownloadPDF(bom._id, bom.bomNumber, true); }}
-                                                title="Full PDF (With Cost)"
+                                                onClick={(e) => { e.stopPropagation(); handleDownloadPDF(bom._id, bom.bomNumber); }}
+                                                title={includeCostOutput ? 'Costing BOM PDF' : 'Production BOM PDF'}
                                             >
                                                 <FileText size={14} />
-                                            </button>
-                                            <button
-                                                style={{ ...s.actionBtn, color: '#64748b', padding: '6px 8px' }}
-                                                onClick={(e) => { e.stopPropagation(); handleDownloadPDF(bom._id, bom.bomNumber, false); }}
-                                                title="Technical PDF (No Cost)"
-                                            >
-                                                <EyeOff size={14} />
                                             </button>
                                             <button
                                                 style={{ ...s.actionBtn, color: '#64748b' }}

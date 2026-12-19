@@ -8,6 +8,12 @@ import ExcelJS from 'exceljs';
 import PDFService from '../services/pdf.service.js';
 import { CompanyProfile } from '../models/companyProfile.model.js';
 import { normalizeBomSectionsForRead, normalizeBomSectionsForWrite } from '../utils/bomSection.utils.js';
+import {
+    canViewBomCosting,
+    resolveBomIncludeCost,
+    stripBomCosting,
+    preserveExistingBomCosting,
+} from '../utils/bomCostingAccess.util.js';
 
 // ── CREATE ────────────────────────────────────────────────────────────────────
 export const createBOM = asyncHandler(async (req, res) => {
@@ -36,7 +42,8 @@ export const createBOM = asyncHandler(async (req, res) => {
         createdBy: req.user.id
     });
 
-    res.status(httpStatus.CREATED).send({ success: true, data: bom });
+    const normalized = normalizeBomSectionsForRead(bom);
+    res.status(httpStatus.CREATED).send({ success: true, data: canViewBomCosting(req.user) ? normalized : stripBomCosting(normalized) });
 });
 
 // ── LIST ──────────────────────────────────────────────────────────────────────
@@ -64,9 +71,13 @@ export const getBOMs = asyncHandler(async (req, res) => {
 
     const totalResults = await BOM.countDocuments(query);
 
+    const allowCosting = canViewBomCosting(req.user);
     res.send({
         success: true,
-        data: boms.map((b) => normalizeBomSectionsForRead(b)),
+        data: boms.map((b) => {
+            const normalized = normalizeBomSectionsForRead(b);
+            return allowCosting ? normalized : stripBomCosting(normalized);
+        }),
         page,
         limit,
         totalPages: Math.ceil(totalResults / limit),
@@ -81,7 +92,8 @@ export const getBOM = asyncHandler(async (req, res) => {
         .populate('components.itemId', 'itemName itemCode uom itemCategory purchaseRate');
 
     if (!bom) throw new ApiError(httpStatus.NOT_FOUND, 'BOM not found');
-    res.send({ success: true, data: normalizeBomSectionsForRead(bom) });
+    const normalized = normalizeBomSectionsForRead(bom);
+    res.send({ success: true, data: canViewBomCosting(req.user) ? normalized : stripBomCosting(normalized) });
 });
 
 // ── UPDATE ────────────────────────────────────────────────────────────────────
@@ -94,7 +106,10 @@ export const updateBOM = asyncHandler(async (req, res) => {
         await BOM.updateMany({ finishedProductId: bom.finishedProductId }, { isDefault: false });
     }
 
-    const updateBody = normalizeBomSectionsForWrite(req.body);
+    let updateBody = normalizeBomSectionsForWrite(req.body);
+    if (!canViewBomCosting(req.user)) {
+        updateBody = preserveExistingBomCosting(bom, updateBody);
+    }
 
     const updatedBOM = await BOM.findByIdAndUpdate(
         req.params.id,
@@ -102,7 +117,8 @@ export const updateBOM = asyncHandler(async (req, res) => {
         { new: true, runValidators: true }
     );
 
-    res.send({ success: true, data: normalizeBomSectionsForRead(updatedBOM) });
+    const normalized = normalizeBomSectionsForRead(updatedBOM);
+    res.send({ success: true, data: canViewBomCosting(req.user) ? normalized : stripBomCosting(normalized) });
 });
 
 // ── DELETE ────────────────────────────────────────────────────────────────────
@@ -116,7 +132,7 @@ export const deleteBOM = asyncHandler(async (req, res) => {
 // ── DOWNLOAD PDF ─────────────────────────────────────────────────────────────
 export const downloadBOMPDF = asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const includeCost = req.query.includeCost !== 'false';
+    const includeCost = resolveBomIncludeCost(req.user, req.query.includeCost);
 
     const [bom, company] = await Promise.all([
         BOM.findById(id).populate('finishedProductId components.itemId'),
@@ -127,12 +143,13 @@ export const downloadBOMPDF = asyncHandler(async (req, res) => {
     if (!company) throw new ApiError(httpStatus.NOT_FOUND, 'Company profile not found');
 
     const normalizedBom = normalizeBomSectionsForRead(bom);
-    const pdfBuffer = await PDFService.generateBOMPDF(normalizedBom, company, includeCost);
+    const printableBom = includeCost ? normalizedBom : stripBomCosting(normalizedBom);
+    const pdfBuffer = await PDFService.generateBOMPDF(printableBom, company, includeCost);
 
-    const fileName = `${bom.bomNumber}_${includeCost ? 'Full' : 'Specification'}.pdf`;
+    const fileName = `${bom.bomNumber}_${includeCost ? 'Costing' : 'Production'}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-    res.send(pdfBuffer);
+    res.send(Buffer.from(pdfBuffer));
 });
 
 // ── EXPORT TEMPLATE ──────────────────────────────────────────────────────────
@@ -463,7 +480,7 @@ export const exportBOMListToExcel = asyncHandler(async (req, res) => {
         { header: 'Type', key: 'bomType', width: 15 },
         { header: 'Version', key: 'version', width: 10 },
         { header: 'Quantity', key: 'productionQuantity', width: 15 },
-        { header: 'Unit Cost (₹)', key: 'finalProductionCostPerUnit', width: 20 },
+        ...(canViewBomCosting(req.user) ? [{ header: 'Unit Cost (₹)', key: 'finalProductionCostPerUnit', width: 20 }] : []),
         { header: 'Status', key: 'status', width: 15 },
         { header: 'Date', key: 'revisionDate', width: 15 }
     ];
@@ -478,7 +495,7 @@ export const exportBOMListToExcel = asyncHandler(async (req, res) => {
             bomType: bom.bomType,
             version: bom.version,
             productionQuantity: bom.productionQuantity,
-            finalProductionCostPerUnit: bom.finalProductionCostPerUnit?.toFixed(2),
+            ...(canViewBomCosting(req.user) ? { finalProductionCostPerUnit: bom.finalProductionCostPerUnit?.toFixed(2) } : {}),
             status: bom.status,
             revisionDate: bom.revisionDate?.toISOString().split('T')[0]
         });
@@ -498,24 +515,33 @@ export const exportBOMToExcel = asyncHandler(async (req, res) => {
 
     if (!bom) throw new ApiError(httpStatus.NOT_FOUND, 'BOM not found');
 
+    const includeCost = resolveBomIncludeCost(req.user, req.query.includeCost);
     const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('BOM Detail');
+    workbook.creator = 'JSK URJA CRM';
+    workbook.title = includeCost ? `${bom.bomNumber} Costing BOM` : `${bom.bomNumber} Production BOM`;
+    const worksheet = workbook.addWorksheet(includeCost ? 'Costing BOM' : 'Production BOM');
 
     // ── HEADER SECTION ──────────────────────────────────────────────────────────
     worksheet.mergeCells('A1:G1');
     const titleCell = worksheet.getCell('A1');
-    titleCell.value = `BILL OF MATERIAL: ${bom.bomNumber}`;
+    titleCell.value = `BILL OF MATERIAL: ${bom.bomNumber} (${includeCost ? 'Costing BOM' : 'Production BOM'})`;
     titleCell.font = { size: 16, bold: true };
     titleCell.alignment = { horizontal: 'center' };
 
     worksheet.addRow(['Product:', `${bom.finishedProductId?.itemName} (${bom.finishedProductId?.itemCode})`, '', 'Version:', bom.version]);
     worksheet.addRow(['BOM Type:', bom.bomType, '', 'Revision Date:', bom.revisionDate?.toISOString().split('T')[0]]);
     worksheet.addRow(['Batch Size:', `${bom.productionQuantity} ${bom.finishedProductId?.uom || 'Unit'}`, '', 'Status:', bom.status]);
-    worksheet.addRow(['Unit Cost:', `₹ ${bom.finalProductionCostPerUnit?.toFixed(2)}`, '', 'Total Points:', bom.components.reduce((acc, c) => acc + (c.points || 0), 0)]);
+    if (includeCost) {
+        worksheet.addRow(['Unit Cost:', `₹ ${bom.finalProductionCostPerUnit?.toFixed(2)}`, '', 'Total Points:', bom.components.reduce((acc, c) => acc + (c.points || 0), 0)]);
+    } else {
+        worksheet.addRow(['Total Points:', bom.components.reduce((acc, c) => acc + (c.points || 0), 0)]);
+    }
     worksheet.addRow([]); // Gap
 
     // ── COMPONENTS TABLE ────────────────────────────────────────────────────────
-    const tableHeader = ['#', 'Item Code', 'Item Name', 'Type', 'Quantity', 'UOM', 'Rate (₹)', 'Total (₹)', 'Points', 'Remarks'];
+    const tableHeader = includeCost
+        ? ['#', 'Item Code', 'Item Name', 'Type', 'Quantity', 'UOM', 'Rate (₹)', 'Total (₹)', 'Points', 'Labour Cost (₹)', 'Remarks']
+        : ['#', 'Item Code', 'Item Name', 'Type', 'Quantity', 'UOM', 'Points', 'Remarks'];
     const headerRow = worksheet.addRow(tableHeader);
     headerRow.eachCell((cell) => {
         cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -525,7 +551,7 @@ export const exportBOMToExcel = asyncHandler(async (req, res) => {
     });
 
     bom.components.forEach((c, idx) => {
-        const row = worksheet.addRow([
+        const row = worksheet.addRow(includeCost ? [
             idx + 1,
             c.itemCode || c.itemId?.itemCode,
             c.itemName || c.itemId?.itemName,
@@ -535,6 +561,16 @@ export const exportBOMToExcel = asyncHandler(async (req, res) => {
             c.rate?.toFixed(2),
             c.totalCost?.toFixed(2),
             c.points || 0,
+            c.pointsLabourCost?.toFixed(2),
+            c.remarks || ''
+        ] : [
+            idx + 1,
+            c.itemCode || c.itemId?.itemCode,
+            c.itemName || c.itemId?.itemName,
+            c.componentType || '',
+            c.quantity,
+            c.uom || c.itemId?.uom,
+            c.points || 0,
             c.remarks || ''
         ]);
         row.eachCell((cell) => {
@@ -543,16 +579,18 @@ export const exportBOMToExcel = asyncHandler(async (req, res) => {
     });
 
     // ── SUMMARY SECTION ─────────────────────────────────────────────────────────
-    worksheet.addRow([]);
-    worksheet.addRow(['', '', '', '', '', 'Raw Material Cost:', `₹ ${bom.totalRawMaterialCost?.toFixed(2)}`]);
-    worksheet.addRow(['', '', '', '', '', 'Processing Cost:', `₹ ${bom.totalProcessCost?.toFixed(2)}`]);
-    worksheet.addRow(['', '', '', '', '', 'Labour Cost:', `₹ ${bom.totalPointsLabourCost?.toFixed(2)}`]);
-    worksheet.addRow(['', '', '', '', '', 'Overhead Cost:', `₹ ${bom.overheadCost?.toFixed(2)}`]);
-    worksheet.addRow(['', '', '', '', '', 'Other Labour:', `₹ ${bom.labourCost?.toFixed(2)}`]);
-    
-    const finalRow = worksheet.addRow(['', '', '', '', '', 'TOTAL COST:', `₹ ${(bom.finalProductionCostPerUnit * bom.productionQuantity)?.toFixed(2)}`]);
-    finalRow.getCell(6).font = { bold: true };
-    finalRow.getCell(7).font = { bold: true, color: { argb: 'FFC00000' } };
+    if (includeCost) {
+        worksheet.addRow([]);
+        worksheet.addRow(['', '', '', '', '', 'Raw Material Cost:', `₹ ${bom.totalRawMaterialCost?.toFixed(2)}`]);
+        worksheet.addRow(['', '', '', '', '', 'Processing Cost:', `₹ ${bom.totalProcessCost?.toFixed(2)}`]);
+        worksheet.addRow(['', '', '', '', '', 'Labour Cost:', `₹ ${bom.totalPointsLabourCost?.toFixed(2)}`]);
+        worksheet.addRow(['', '', '', '', '', 'Overhead Cost:', `₹ ${bom.overheadCost?.toFixed(2)}`]);
+        worksheet.addRow(['', '', '', '', '', 'Other Labour:', `₹ ${bom.labourCost?.toFixed(2)}`]);
+
+        const finalRow = worksheet.addRow(['', '', '', '', '', 'TOTAL COST:', `₹ ${(bom.finalProductionCostPerUnit * bom.productionQuantity)?.toFixed(2)}`]);
+        finalRow.getCell(6).font = { bold: true };
+        finalRow.getCell(7).font = { bold: true, color: { argb: 'FFC00000' } };
+    }
 
     // Set widths
     worksheet.getColumn(1).width = 5;
@@ -560,11 +598,19 @@ export const exportBOMToExcel = asyncHandler(async (req, res) => {
     worksheet.getColumn(3).width = 35;
     worksheet.getColumn(4).width = 10;
     worksheet.getColumn(5).width = 12;
-    worksheet.getColumn(6).width = 20;
-    worksheet.getColumn(7).width = 20;
+    worksheet.getColumn(6).width = 12;
+    worksheet.getColumn(7).width = includeCost ? 14 : 28;
+    if (includeCost) {
+        worksheet.getColumn(8).width = 14;
+        worksheet.getColumn(9).width = 10;
+        worksheet.getColumn(10).width = 16;
+        worksheet.getColumn(11).width = 28;
+    } else {
+        worksheet.getColumn(8).width = 32;
+    }
 
     const buffer = await workbook.xlsx.writeBuffer();
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=BOM_${bom.bomNumber}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename=BOM_${bom.bomNumber}_${includeCost ? 'Costing' : 'Production'}.xlsx`);
     res.send(buffer);
 });

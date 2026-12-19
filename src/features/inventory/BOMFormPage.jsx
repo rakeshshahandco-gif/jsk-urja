@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Save, Plus, Trash2, Calculator, ChevronLeft, Settings, FileText, Activity, AlertCircle, Printer, FileDown, EyeOff } from 'lucide-react';
+import { Save, Plus, Trash2, Calculator, ChevronLeft, Settings, FileText, Activity, AlertCircle, Printer, FileDown } from 'lucide-react';
 import { getBOM, createBOM, updateBOM, exportBOM, downloadBOMPDF } from '@/services/bomApi';
 import { getItems } from '@/services/itemApi';
 import { getCompanyProfile } from '@/services/settingsApi';
@@ -8,6 +8,9 @@ import { PATHS } from '@/routes/paths';
 import { useToast } from '@/components/ui/Toast';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { useCompany } from '@/contexts/CompanyContext';
+import { useAuth } from '@/hooks/useAuth';
+import BOMPrintDocument from '@/features/inventory/print/BOMPrintDocument';
+import { canSelectBomCosting } from '@/features/inventory/print/bomPrintUtils';
 import {
     isTextileIndustryCompany,
     getBomComponentTypes,
@@ -95,13 +98,15 @@ const BOMFormPage = () => {
     const navigate = useNavigate();
     const { addToast } = useToast();
     const { selectedCompany, companies } = useCompany();
+    const { hasPermission } = useAuth();
+    const canViewCosting = canSelectBomCosting(hasPermission);
     const resolvedCompany = companies.find((c) => c._id === selectedCompany?._id) || selectedCompany;
     const isTextile = isTextileIndustryCompany(resolvedCompany);
     const bomComponentTypes = getBomComponentTypes(isTextile);
     const isEdit = Boolean(id);
 
     const [loading, setLoading] = useState(isEdit);
-    const [showCostInPrint, setShowCostInPrint] = useState(true);
+    const [showCostInPrint, setShowCostInPrint] = useState(false);
     const [isDownloading, setIsDownloading] = useState(false);
     const [items, setItems] = useState([]);
     const [finishedProducts, setFinishedProducts] = useState([]);
@@ -514,10 +519,12 @@ const BOMFormPage = () => {
         }
     };
 
-    const handleDownloadPDF = async (includeCost) => {
+    const includeCostOutput = Boolean(canViewCosting && showCostInPrint);
+
+    const handleDownloadPDF = async () => {
         try {
             setIsDownloading(true);
-            const data = await downloadBOMPDF(id, includeCost);
+            const data = await downloadBOMPDF(id, includeCostOutput);
             
             // Check if the response is actually an error JSON hidden in a blob
             if (data instanceof Blob && data.type === 'application/json') {
@@ -535,7 +542,7 @@ const BOMFormPage = () => {
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `BOM_${form.bomNumber || 'Detail'}_${includeCost ? 'Full' : 'Specification'}.pdf`;
+            a.download = `BOM_${form.bomNumber || 'Detail'}_${includeCostOutput ? 'Costing' : 'Production'}.pdf`;
             a.click();
             addToast('PDF downloaded successfully', 'success');
         } catch (error) {
@@ -546,8 +553,7 @@ const BOMFormPage = () => {
         }
     };
 
-    const handlePrintRequest = (withCost) => {
-        setShowCostInPrint(withCost);
+    const handlePrintRequest = () => {
         setTimeout(() => {
             window.print();
         }, 150);
@@ -559,11 +565,11 @@ const BOMFormPage = () => {
             return;
         }
         try {
-            const data = await exportBOM(id);
+            const data = await exportBOM(id, includeCostOutput);
             const url = window.URL.createObjectURL(new Blob([data]));
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', `BOM_${form.bomNumber || 'Detail'}.xlsx`);
+            link.setAttribute('download', `BOM_${form.bomNumber || 'Detail'}_${includeCostOutput ? 'Costing' : 'Production'}.xlsx`);
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -580,12 +586,21 @@ const BOMFormPage = () => {
     const sectionGroups = isMultiSection ? groupComponentsBySection(form.components, form.sections) : [];
     const sectionSubtotals = isMultiSection ? calcSectionSubtotals(form.components) : [];
     const componentColSpan = (isTextile ? 10 : 12) + (isMultiSection ? 1 : 0);
+    const finishedProduct = finishedProducts.find((p) => p._id === form.finishedProductId) || {};
+    const printBom = {
+        ...form,
+        finishedProductId: {
+            itemName: finishedProduct.itemName,
+            itemCode: finishedProduct.itemCode,
+            uom: finishedProduct.uom,
+        },
+    };
 
     return (
         <div style={s.page}>
             <style>{`
                 @media print {
-                    @page { margin: 10mm; size: A4 portrait; }
+                    @page { margin: 7.5mm; size: A4 portrait; }
                     
                     /* Reset everything */
                     body, html, #root, main { 
@@ -615,25 +630,9 @@ const BOMFormPage = () => {
                         color: #000 !important;
                     }
 
-                    /* Table styling */
-                    table {
-                        width: 100% !important;
-                        border-collapse: collapse !important;
-                        margin-bottom: 20px !important;
-                    }
-                    th {
-                        background: #f1f5f9 !important;
-                        border: 1px solid #000 !important;
-                        padding: 6px 4px !important;
-                        font-size: 9pt !important;
-                        text-transform: uppercase !important;
-                        -webkit-print-color-adjust: exact !important;
-                    }
-                    td {
-                        border: 1px solid #ccc !important;
-                        padding: 6px 4px !important;
-                        font-size: 9pt !important;
-                        word-break: break-word !important;
+                    /* Keep BOM print tables on the dedicated A4 layout. */
+                    .bom-print-root table {
+                        margin-bottom: 0 !important;
                     }
 
                     /* Typography */
@@ -660,31 +659,26 @@ const BOMFormPage = () => {
                 <div style={s.headerBtns}>
                     <button className="no-print" style={s.cancelBtn} onClick={() => { if (window.confirm('Discard changes and return to list?')) navigate(PATHS.INVENTORY.BOM.ROOT); }}>Cancel</button>
                     {isEdit && (
-                        <div style={{ display: 'flex', gap: 6 }}>
-                            {/* PDF Options */}
-                            <div style={{ position: 'relative', display: 'flex' }}>
-                                <button className="no-print" onClick={() => handleDownloadPDF(true)} disabled={isDownloading} title="Download Full PDF with costing"
-                                    style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', borderRight: 'none', borderRadius: '9px 0 0 9px', padding: '9px 12px' }}>
-                                    <FileText size={16} /> PDF
-                                </button>
-                                <button className="no-print" onClick={() => handleDownloadPDF(false)} disabled={isDownloading} title="Download Technical Specification (No Cost)"
-                                    style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', background: '#fff', borderRadius: '0 9px 9px 0', padding: '9px 8px' }}>
-                                    <EyeOff size={15} />
-                                </button>
-                            </div>
-
-                            {/* Print Options */}
-                            <div style={{ position: 'relative', display: 'flex' }}>
-                                <button className="no-print" onClick={() => handlePrintRequest(true)} title="Print Full BOM"
-                                    style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', borderRight: 'none', borderRadius: '9px 0 0 9px', padding: '9px 12px' }}>
-                                    <Printer size={16} /> Print
-                                </button>
-                                <button className="no-print" onClick={() => handlePrintRequest(false)} title="Print Specification Only"
-                                    style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', background: '#fff', borderRadius: '0 9px 9px 0', padding: '9px 8px' }}>
-                                    <EyeOff size={15} />
-                                </button>
-                            </div>
-
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <select
+                                className="no-print"
+                                value={includeCostOutput ? 'with' : 'without'}
+                                onChange={(e) => setShowCostInPrint(e.target.value === 'with')}
+                                disabled={!canViewCosting}
+                                title="BOM output format"
+                                style={{ ...s.cancelBtn, background: '#fff', padding: '9px 10px', minWidth: 188 }}
+                            >
+                                {canViewCosting ? <option value="with">With Amount — Costing BOM</option> : null}
+                                <option value="without">Without Amount — Production BOM</option>
+                            </select>
+                            <button className="no-print" onClick={handleDownloadPDF} disabled={isDownloading} title="Download BOM PDF"
+                                style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '9px 12px' }}>
+                                <FileText size={16} /> PDF
+                            </button>
+                            <button className="no-print" onClick={handlePrintRequest} title="Print BOM"
+                                style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '9px 12px' }}>
+                                <Printer size={16} /> Print
+                            </button>
                             <button className="no-print" onClick={handleExport} style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff' }}>
                                 <FileDown size={16} /> Excel
                             </button>
@@ -1122,214 +1116,8 @@ const BOMFormPage = () => {
                 </div>
             </div>
             <NavigationGuides />
-            {/* ── PRINT VIEW (HIDDEN ON SCREEN) ── */}
-            <div className="print-view">
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '3px solid #000', paddingBottom: 15, marginBottom: 20 }}>
-                    <div>
-                        <div style={{ fontSize: 28, fontWeight: 900, marginBottom: 4 }}>{company.companyName || 'JSK URJA'}</div>
-                        <div style={{ fontSize: 10, maxWidth: 350 }}>
-                            {company.address} {company.city} {company.state} - {company.pincode}<br />
-                            Email: {company.email} | Phone: {company.phone}
-                            {company.gstNumber && <div><strong>GSTIN: {company.gstNumber}</strong></div>}
-                        </div>
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: 18, fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-                            {showCostInPrint ? 'Bill of Material' : 'BOM Specification'}
-                        </div>
-                        <div style={{ fontSize: 14, fontWeight: 700 }}>#{form.bomNumber || 'DRAFT'}</div>
-                        <div style={{ fontSize: 10, marginTop: 4 }}>Version: <strong>{form.version}</strong></div>
-                    </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 15, marginBottom: 25, border: '1px solid #eee', padding: 15, borderRadius: 8 }}>
-                    <div style={{ gridColumn: 'span 2' }}>
-                        <div className="p-label">Finished Product</div>
-                        <div className="p-value">
-                            {finishedProducts.find(p => p._id === form.finishedProductId)?.itemName || '—'}
-                            <div style={{ fontSize: 9, fontWeight: 400, color: '#666' }}>Code: {finishedProducts.find(p => p._id === form.finishedProductId)?.itemCode || '—'}</div>
-                        </div>
-                    </div>
-                    <div>
-                        <div className="p-label">Revision Date</div>
-                        <div className="p-value">{new Date(form.revisionDate).toLocaleDateString('en-IN')}</div>
-                    </div>
-                    <div>
-                        <div className="p-label">BOM Type</div>
-                        <div className="p-value">{form.bomType}</div>
-                    </div>
-                    <div>
-                        <div className="p-label">Prod. Quantity</div>
-                        <div className="p-value">{form.productionQuantity} {finishedProducts.find(p => p._id === form.finishedProductId)?.uom || ''}</div>
-                    </div>
-                    <div>
-                        <div className="p-label">Status</div>
-                        <div className="p-value">{form.status}</div>
-                    </div>
-                </div>
-
-                <table style={{ width: '100%' }}>
-                    <thead>
-                        <tr>
-                            <th style={{ width: 40 }}>#</th>
-                            <th>Description</th>
-                            <th>{isTextile ? 'Material' : 'Type'}</th>
-                            <th>Qty</th>
-                            <th>UOM</th>
-                            {showCostInPrint && (
-                                <>
-                                    <th>Rate</th>
-                                    <th>Total</th>
-                                </>
-                            )}
-                            {!isTextile && <th>PTS</th>}
-                            <th>Remark</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {isMultiSection ? (
-                            sectionGroups.map((group) => (
-                                <React.Fragment key={group.sectionNo}>
-                                    <tr>
-                                        <td colSpan={showCostInPrint ? (isTextile ? 8 : 9) : (isTextile ? 6 : 7)}
-                                            style={{ background: '#f1f5f9', fontWeight: 800, fontSize: 10, padding: '8px 6px', borderTop: '2px solid #000' }}>
-                                            Section {group.sectionNo}: {group.sectionName}
-                                            {showCostInPrint && (
-                                                <span style={{ float: 'right', fontFamily: 'monospace' }}>
-                                                    Subtotal: ₹{fmt(group.items.reduce((s, c) => s + (parseFloat(c.totalCost) || 0), 0))}
-                                                </span>
-                                            )}
-                                        </td>
-                                    </tr>
-                                    {group.items.map((c, idx) => (
-                                        <tr key={`${group.sectionNo}-${idx}`}>
-                                            <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                                            <td>
-                                                <strong>{c.itemCode || '—'}</strong>
-                                                <div style={{ fontSize: '8pt', color: '#444' }}>{c.itemName}</div>
-                                            </td>
-                                            <td style={{ textAlign: 'center' }}>{bomComponentTypes.find((t) => t.value === c.componentType)?.label || c.componentType || '—'}</td>
-                                            <td style={{ textAlign: 'center', fontWeight: 800 }}>{c.quantity}</td>
-                                            <td style={{ textAlign: 'center' }}>{c.uom}</td>
-                                            {showCostInPrint && (
-                                                <>
-                                                    <td style={{ textAlign: 'right' }}>₹{fmt(c.rate)}</td>
-                                                    <td style={{ textAlign: 'right', fontWeight: 800 }}>₹{fmt(c.totalCost)}</td>
-                                                </>
-                                            )}
-                                            {!isTextile && <td style={{ textAlign: 'center' }}>{c.points}</td>}
-                                            <td style={{ fontSize: '7.5pt' }}>{c.remarks}</td>
-                                        </tr>
-                                    ))}
-                                </React.Fragment>
-                            ))
-                        ) : (
-                            form.components.map((c, idx) => (
-                                <tr key={idx}>
-                                    <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                                    <td>
-                                        <strong>{c.itemCode || '—'}</strong>
-                                        <div style={{ fontSize: '8pt', color: '#444' }}>{c.itemName}</div>
-                                    </td>
-                                    <td style={{ textAlign: 'center' }}>{bomComponentTypes.find((t) => t.value === c.componentType)?.label || c.componentType || '—'}</td>
-                                    <td style={{ textAlign: 'center', fontWeight: 800 }}>{c.quantity}</td>
-                                    <td style={{ textAlign: 'center' }}>{c.uom}</td>
-                                    {showCostInPrint && (
-                                        <>
-                                            <td style={{ textAlign: 'right' }}>₹{fmt(c.rate)}</td>
-                                            <td style={{ textAlign: 'right', fontWeight: 800 }}>₹{fmt(c.totalCost)}</td>
-                                        </>
-                                    )}
-                                    {!isTextile && <td style={{ textAlign: 'center' }}>{c.points}</td>}
-                                    <td style={{ fontSize: '7.5pt' }}>{c.remarks}</td>
-                                </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
-
-                {isTextile && form.textileProcessLabourCosts.length > 0 && (
-                    <div style={{ marginTop: 24 }}>
-                        <div className="p-label">Process-wise Labour / Job Work Cost</div>
-                        <table style={{ width: '100%', marginTop: 8 }}>
-                            <thead>
-                                <tr>
-                                    {['Process', 'Vendor/Worker', 'Rate Type', 'Qty Basis', 'Rate', 'Amount', 'Remarks'].map((h) => (
-                                        <th key={h} style={{ fontSize: 9, textAlign: 'left', borderBottom: '1px solid #ccc', padding: 4 }}>{h}</th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {form.textileProcessLabourCosts.map((row, idx) => (
-                                    <tr key={idx}>
-                                        <td style={{ fontSize: 9, padding: 4 }}>{row.processName}</td>
-                                        <td style={{ fontSize: 9, padding: 4 }}>{row.vendorWorker}</td>
-                                        <td style={{ fontSize: 9, padding: 4 }}>{rateTypeLabel(row.rateType)}</td>
-                                        <td style={{ fontSize: 9, padding: 4 }}>{row.qtyBasis} {row.qtyBasisUom}</td>
-                                        <td style={{ fontSize: 9, padding: 4 }}>₹{fmt(row.rate)}</td>
-                                        <td style={{ fontSize: 9, padding: 4, fontWeight: 700 }}>₹{fmt(row.amount)}</td>
-                                        <td style={{ fontSize: 9, padding: 4 }}>{row.remarks}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-
-                {form.remarks && (
-                    <div style={{ marginBottom: 25, marginTop: 20 }}>
-                        <div className="p-label">Remarks / Instructions</div>
-                        <div style={{ fontSize: 10, whiteSpace: 'pre-wrap', border: '1px solid #eee', padding: 10, borderRadius: 4, fontStyle: 'italic' }}>{form.remarks}</div>
-                    </div>
-                )}
-
-                {showCostInPrint ? (
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 40, marginBottom: 40, marginTop: 20 }}>
-                        <div style={{ border: '1px solid #000', padding: 15, minWidth: 260 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 10 }}>
-                                <span>Raw Material Cost</span>
-                                <span>₹{fmt(form.totalRawMaterialCost)}</span>
-                            </div>
-                            {!isTextile && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 10 }}>
-                                    <span>Labour Component</span>
-                                    <span>₹{fmt(form.totalPointsLabourCost)}</span>
-                                </div>
-                            )}
-                            {isTextile && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 10 }}>
-                                    <span>Total Process Labour</span>
-                                    <span>₹{fmt(form.totalTextileProcessLabourCost)}</span>
-                                </div>
-                            )}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '2px solid #000', paddingTop: 10, marginTop: 10 }}>
-                                <span style={{ fontSize: 11, fontWeight: 900 }}>FINAL UNIT COST</span>
-                                <span style={{ fontSize: 15, fontWeight: 950 }}>₹{fmt(form.finalProductionCostPerUnit)}</span>
-                            </div>
-                        </div>
-                    </div>
-                ) : (
-                    <div style={{ border: '1px dashed #ccc', padding: 20, textAlign: 'center', marginTop: 20, color: '#999', fontSize: 11, fontWeight: 700 }}>
-                        TECHNICAL SPECIFICATION VERSION (COSTING DETAILS EXCLUDED)
-                    </div>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 80, padding: '0 40px' }}>
-                    <div style={{ textAlign: 'center' }}>
-                        <div style={{ width: 140, borderTop: '1px solid #000', paddingTop: 5, fontSize: 9, fontWeight: 800 }}>PREPARED BY</div>
-                    </div>
-                    <div style={{ textAlign: 'center' }}>
-                        <div style={{ width: 140, borderTop: '1px solid #000', paddingTop: 5, fontSize: 9, fontWeight: 800 }}>PRODUCTION HEAD</div>
-                    </div>
-                    <div style={{ textAlign: 'center' }}>
-                        <div style={{ width: 140, borderTop: '1px solid #000', paddingTop: 5, fontSize: 9, fontWeight: 800 }}>AUTHORIZED BY</div>
-                    </div>
-                </div>
-
-                <div style={{ position: 'absolute', bottom: 10, width: 'calc(100% - 24mm)', textAlign: 'center', fontSize: 8, color: '#999', borderTop: '1px solid #eee', paddingTop: 10 }}>
-                    Computer Generated Specification Document. Page 1 of 1
-                </div>
-            </div>
+            {/* PRINT VIEW (HIDDEN ON SCREEN) */}
+            <BOMPrintDocument bom={printBom} company={company} includeCost={includeCostOutput} />
         </div>
     );
 };

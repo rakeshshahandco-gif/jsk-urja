@@ -5,13 +5,12 @@ import { sendOrder as sendOrderApi } from '@/services/communicationApi';
 import { getGRNsByPO, createGRN } from '@/services/purchaseApi';
 import { getCompanyProfile } from '@/services/settingsApi';
 import { useAuth } from '@/hooks/useAuth';
-import { numberToWords } from '@/utils/numberToWords';
 import { PATHS } from '@/routes/paths';
 import toast from 'react-hot-toast';
 import { Printer, FileText, ChevronLeft, Package, Trash2, Edit, Send, MessageSquare, Mail } from 'lucide-react';
 import { Button, BrandedLoader } from '@/components/ui';
 import CommunicationModal from '@/components/communication/CommunicationModal';
-import { documentLogoImgProps } from '@/config/documentBranding';
+import PurchaseOrderPrintDocument from '@/features/purchase/print/PurchaseOrderPrintDocument';
 
 const STATUS_COLORS = {
     'Draft': { color: '#64748b', bg: '#f1f5f9', border: '#cbd5e1' },
@@ -121,218 +120,11 @@ export default function PurchaseOrderDetailPage() {
     const fnum = (n) => parseFloat((n || 0).toFixed(2));
     const itemTaxable = (po.items || []).reduce((s, i) => fnum(s + (i.orderedQty * i.rate)), 0);
     const freight = po.freightAmount || 0;
-    const freightGstRate = po.freightGstRate || ((po.items && po.items.length > 0) ? po.items[0].taxPercent : 18);
-    const freightTax = fnum(freight * freightGstRate / 100);
-
-    const itemTax = (po.items || []).reduce((s, i) => fnum(s + (i.orderedQty * i.rate * i.taxPercent / 100)), 0);
     const totalTaxable = fnum(itemTaxable + freight);
-    const totalTax = fnum(itemTax + freightTax);
-    const grandTotal = fnum(totalTaxable + totalTax);
-    const isIGST = po.gstType === 'IGST';
 
     return (
         <div style={{ fontFamily: "'Inter', sans-serif", background: '#fff', minHeight: '100vh', color: '#1e293b' }}>
-            {/* PRINT-ONLY COMPLETE LAYOUT (A4 Container) */}
-            <div className="print-only" style={{ display: 'none', width: '210mm', padding: 0, margin: '0 auto' }}>
-                <div className="print-content" style={{ border: '1px solid #000', padding: '20px', height: '270mm', display: 'flex', flexDirection: 'column', background: '#fff', boxSizing: 'border-box' }}>
-                    {/* Header Section */}
-                    <div className="p-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #000', paddingBottom: '20px', marginBottom: '25px' }}>
-                        <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
-                            {(() => {
-                                const img = documentLogoImgProps({ ...company, logoHeight: 80 });
-                                if (!img.src) return null;
-                                return (
-                                    <img
-                                        src={img.src}
-                                        alt={img.alt}
-                                        style={{ ...img.style, maxHeight: '80px', maxWidth: '120px' }}
-                                        onError={img.onError}
-                                    />
-                                );
-                            })()}
-                            <div>
-                                <div style={{ fontSize: '22pt', fontWeight: 900, color: '#000', marginBottom: '2px', lineHeight: 1.1 }}>{company.companyName || 'JSK URJA'}</div>
-                                <div style={{ fontSize: '9pt', color: '#000', lineHeight: '1.4', maxWidth: '400px' }}>
-                                    {company.address}<br />
-                                    {(company.city || company.state) ? `${company.city} ${company.state}, India. Postal Code: ${company.pincode}` : ''}<br />
-                                    Phone: {company.phone} | Email: {company.email}<br />
-                                    {company.gstNumber && <strong>GSTIN: {company.gstNumber}</strong>}
-                                </div>
-                            </div>
-                        </div>
-                        <div style={{ textAlign: 'right' }}>
-                            <h1 style={{ margin: '0 0 4px 0', fontSize: '16pt', fontWeight: 900, textTransform: 'uppercase', color: '#64748b' }}>PURCHASE ORDER</h1>
-                            <div style={{ fontSize: '14pt', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>{po.poNumber}</div>
-                            <table style={{ borderCollapse: 'collapse', float: 'right', textAlign: 'left', fontSize: '11px' }}>
-                                <tbody>
-                                    <tr><td style={{ padding: '2px 10px 2px 0', borderRight: '1px solid #000', fontWeight: 800 }}>PO DATE</td><td style={{ padding: '2px 0 2px 10px' }}>{fmt(po.poDate)}</td></tr>
-                                    <tr><td style={{ padding: '2px 10px 2px 0', borderRight: '1px solid #000', fontWeight: 800 }}>DUE DATE</td><td style={{ padding: '2px 0 2px 10px' }}>{fmt(po.expectedDeliveryDate)}</td></tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    {/* Parties Section */}
-                    <div className="p-summary" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0', border: '1px solid #000', marginBottom: '25px' }}>
-                        <div style={{ padding: '15px', borderRight: '1px solid #000' }}>
-                            <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', marginBottom: '10px', borderBottom: '1px solid #000', paddingBottom: '5px', color: '#666' }}>VENDORS / SUPPLIER</div>
-                            <div style={{ fontWeight: 800, fontSize: '16px', marginBottom: '6px', color: '#000' }}>{po.supplierName || po.supplierId?.supplierName}</div>
-                            <div style={{ fontSize: '13px', marginBottom: '4px', lineHeight: '1.4' }}>
-                                {po.supplierAddress || (po.supplierId?.address ? `${po.supplierId.address}, ${po.supplierId.city}, ${po.supplierId.state}` : '')}
-                            </div>
-                            {(po.supplierGstNumber || po.supplierId?.gstNumber) && (
-                                <div style={{ fontSize: '13px', marginTop: '8px' }}>
-                                    <strong>GSTIN:</strong> {po.supplierGstNumber || po.supplierId?.gstNumber}
-                                </div>
-                            )}
-                            {(po.supplierState || po.supplierId?.state) && (
-                                <div style={{ fontSize: '13px' }}>
-                                    <strong>State:</strong> {po.supplierState || po.supplierId?.state}
-                                </div>
-                            )}
-                            {(po.supplierContact || po.supplierId?.phone) && (
-                                <div style={{ fontSize: '13px' }}>
-                                    <strong>Contact:</strong> {po.supplierContact || po.supplierId?.phone}
-                                </div>
-                            )}
-                        </div>
-                        <div style={{ padding: '15px' }}>
-                            <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', marginBottom: '10px', borderBottom: '1px solid #000', paddingBottom: '5px', color: '#666' }}>DELIVER TO / SHIP TO</div>
-                            <div style={{ fontWeight: 800, fontSize: '16px', marginBottom: '6px', color: '#000' }}>{company.companyName || 'JSK URJA'}</div>
-                            <div style={{ fontSize: '13px', color: '#333', maxWidth: '400px', lineHeight: '1.4' }}>
-                                {company.address && <div>{company.address}</div>}
-                                {(company.city || company.state) && <div>{company.city}, {company.state} - {company.pincode}</div>}
-                            </div>
-                            {company.contactNumber && <div style={{ fontSize: '13px', marginTop: '8px' }}><strong>Contact:</strong> {company.contactNumber}</div>}
-                        </div>
-                    </div>
-
-                    {/* Metadata Table */}
-                    <div style={{ marginBottom: '25px' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000', fontSize: '13px' }}>
-                            <thead style={{ background: '#f5f5f5' }}>
-                                <tr>
-                                    {['Mode of Dispatch', 'Terms of Payment'].map((h, i) => (
-                                        <th key={i} style={{ border: '1px solid #000', padding: '8px 12px', textAlign: 'left', fontWeight: 800 }}>{h}</th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr style={{ borderBottom: '1px solid #000' }}>
-                                    <td style={{ borderRight: '1px solid #000', padding: '8px 12px' }}>{po.dispatchMode || 'By Road'}</td>
-                                    <td style={{ padding: '8px 12px' }}>{po.paymentTerms || '—'}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-
-                    {/* Items Table */}
-                    <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000', fontSize: '13px', marginBottom: 'auto' }}>
-                        <thead style={{ background: '#f5f5f5', color: '#000' }}>
-                            <tr>
-                                {['Sr.', 'Item Description', 'HSN/SAC', 'Qty', 'Unit', 'Rate', 'Total', ''].map((h, i) => (
-                                    <th key={i} style={{ border: '1px solid #000', padding: '10px', textAlign: h === 'Item Description' ? 'left' : 'center', fontWeight: 800 }}>{h}</th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(po.items || []).map((it, i) => (
-                                <tr key={i}>
-                                    <td style={{ borderRight: '1px solid #000', borderBottom: '1px solid #eee', padding: '10px', textAlign: 'center', verticalAlign: 'top' }}>{i + 1}</td>
-                                    <td style={{ borderRight: '1px solid #000', borderBottom: '1px solid #eee', padding: '10px', verticalAlign: 'top' }}>
-                                        <div style={{ fontWeight: 800, fontSize: '14px' }}>{it.itemName}</div>
-                                        {it.itemCode && <div style={{ fontSize: '11px', color: '#555', marginTop: '2px' }}>Code: {it.itemCode}</div>}
-                                        {it.description && <div style={{ fontSize: '11px', color: '#666', marginTop: '4px', fontStyle: 'italic' }}>{it.description}</div>}
-                                    </td>
-                                    <td style={{ borderRight: '1px solid #000', borderBottom: '1px solid #eee', padding: '10px', textAlign: 'center', verticalAlign: 'top' }}>{it.hsnCode || '—'}</td>
-                                    <td style={{ borderRight: '1px solid #000', borderBottom: '1px solid #eee', padding: '10px', textAlign: 'center', verticalAlign: 'top', fontWeight: 800 }}>{it.orderedQty}</td>
-                                    <td style={{ borderRight: '1px solid #000', borderBottom: '1px solid #eee', padding: '10px', textAlign: 'center', verticalAlign: 'top' }}>{it.uom}</td>
-                                    <td style={{ borderRight: '1px solid #000', borderBottom: '1px solid #eee', padding: '10px', textAlign: 'right', verticalAlign: 'top' }}>{it.rate.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                    <td style={{ borderBottom: '1px solid #eee', padding: '10px', textAlign: 'right', verticalAlign: 'top', fontWeight: 800 }}>{(it.orderedQty * it.rate).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                    <td style={{ borderLeft: '1px solid #000', borderBottom: '1px solid #eee' }}></td>
-                                </tr>
-                            ))}
-                        </tbody>
-                        <tfoot className="p-footer" style={{ borderTop: '1px solid #000' }}>
-                            <tr>
-                                <td colSpan={4} rowSpan={6} style={{ borderRight: '1px solid #000', padding: '15px', verticalAlign: 'top' }}>
-                                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#666', marginBottom: '5px' }}>AMOUNT IN WORDS:</div>
-                                    <div style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase' }}>{numberToWords(grandTotal)}</div>
-                                    {po.remarks && (
-                                        <div style={{ marginTop: '15px' }}>
-                                            <div style={{ fontSize: '11px', fontWeight: 800, color: '#666', marginBottom: '5px' }}>REMARKS / SPECIAL INSTRUCTIONS:</div>
-                                            <div style={{ fontSize: '12px', whiteSpace: 'pre-wrap' }}>{po.remarks}</div>
-                                        </div>
-                                    )}
-                                </td>
-                                <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>TOTAL TAXABLE</td>
-                                <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>{itemTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td style={{ borderLeft: '1px solid #000' }}></td>
-                            </tr>
-                            <tr>
-                                <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>FREIGHT / SHIPPING</td>
-                                <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>{freight.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td style={{ borderLeft: '1px solid #000' }}></td>
-                            </tr>
-                            <tr style={{ background: '#f5f5f5' }}>
-                                <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '8px 12px', textAlign: 'right', fontWeight: 800 }}>TAXABLE AMOUNT</td>
-                                <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 800 }}>{totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td style={{ borderLeft: '1px solid #000' }}></td>
-                            </tr>
-                            {isIGST ? (
-                                <tr>
-                                    <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>IGST @ {(po.items?.[0]?.taxPercent || 18)}%</td>
-                                    <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>{totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                    <td style={{ borderLeft: '1px solid #000' }}></td>
-                                </tr>
-                            ) : (
-                                <>
-                                    <tr>
-                                        <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>CGST @ {(po.items?.[0]?.taxPercent || 18) / 2}%</td>
-                                        <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>{(totalTax / 2).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                        <td style={{ borderLeft: '1px solid #000' }}></td>
-                                    </tr>
-                                    <tr>
-                                        <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>SGST @ {(po.items?.[0]?.taxPercent || 18) / 2}%</td>
-                                        <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700 }}>{(totalTax / 2).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                        <td style={{ borderLeft: '1px solid #000' }}></td>
-                                    </tr>
-                                </>
-                            )}
-                            <tr style={{ background: '#f5f5f5', color: '#000' }}>
-                                <td colSpan={2} style={{ borderRight: '1px solid #000', padding: '10px 12px', textAlign: 'right', fontWeight: 900, fontSize: '16px', color: '#000' }}>GRAND TOTAL</td>
-                                <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 900, fontSize: '16px', color: '#000' }}>₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                                <td style={{ borderLeft: '1px solid #000' }}></td>
-                            </tr>
-                        </tfoot>
-                    </table>
-
-                    {/* Footer / Signatures */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', marginTop: '30px', gap: '30px' }}>
-                        <div>
-                            <div style={{ fontSize: '12px', fontWeight: 800, marginBottom: '8px', textDecoration: 'underline' }}>TERMS AND CONDITIONS:</div>
-                            <ol style={{ fontSize: '11px', margin: 0, paddingLeft: '18px', color: '#333', lineHeight: '1.6' }}>
-                                <li>Materials must be supplied as per specifications mentioned above.</li>
-                                <li>The PO number must be clearly mentioned on all invoices and delivery documents.</li>
-                                <li>Materials are subject to quality checks and approval by our inspection team.</li>
-                                <li>Payment terms are as per the agreed period from the date of receipt of material and correct invoice.</li>
-                                <li>The company reserves the right to cancel the order if delivery is delayed beyond the expected date.</li>
-                            </ol>
-                        </div>
-                        <div style={{ border: '1px solid #000', display: 'flex', flexDirection: 'column', height: '140px', width: '220px' }}>
-                            <div style={{ background: '#f5f5f5', padding: '6px', fontSize: '11px', fontWeight: 800, textAlign: 'center', borderBottom: '1px solid #000' }}>
-                                For {company.companyName || 'JSK URJA'}
-                            </div>
-                            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', paddingBottom: '12px' }}>
-                                <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase' }}>{po.createdBy?.name || user?.name || 'Authorized User'}</div>
-                                {(po.createdBy?.mobile || user?.mobile) && <div style={{ fontSize: '10px', color: '#333' }}>Mob: {po.createdBy?.mobile || user?.mobile}</div>}
-                                <div style={{ width: '160px', borderTop: '1px solid #000', margin: '4px auto 0', paddingTop: '4px', fontSize: '11px', fontWeight: 800, textAlign: 'center' }}>AUTHORIZED SIGNATORY</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
+            <PurchaseOrderPrintDocument po={po} company={company} user={user} />
             {/* Application Header */}
             <div data-no-print style={{ background: '#fff', borderBottom: '1px solid #e5e7eb', padding: '16px 28px', position: 'sticky', top: 0, zIndex: 10 }}>
                 <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
@@ -580,51 +372,6 @@ export default function PurchaseOrderDetailPage() {
                     </div>
                 </div>
             )}
-            {/* Print Styles */}
-            <style>{`
-                @media print { 
-                    @page { margin: 0; size: A4 portrait; }
-                    body { background: #fff !important; margin: 0 !important; padding: 0 !important; width: 210mm; height: 297mm; overflow: hidden; }
-                    
-                    /* Hide everything in the body by default */
-                    body * { visibility: hidden; }
-                    
-                    /* Show only the print-only container and its children */
-                    .print-only, .print-only * { visibility: visible !important; }
-                    .print-only { 
-                        position: absolute; 
-                        left: 0; 
-                        top: 0; 
-                        width: 210mm !important; 
-                        height: 297mm !important;
-                        max-height: 297mm !important;
-                        display: flex !important; 
-                        flex-direction: column !important;
-                        margin: 0 !important;
-                        padding: 0 !important;
-                        overflow: hidden !important;
-                        box-sizing: border-box !important;
-                    }
-
-                    .print-content {
-                        flex: 1;
-                        display: flex;
-                        flex-direction: column;
-                        overflow: hidden;
-                    }
-
-                    button, [data-no-print], .no-print, #app-sidebar, #app-header { display: none !important; } 
-                    * { color: #000 !important; box-shadow: none !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-                    table th { background: #f5f5f5 !important; }
-                    
-                    /* Prevent breaking critical blocks */
-                    .p-header, .p-footer, .p-summary { page-break-inside: avoid !important; }
-                    
-                    /* Adjust table row height for dense content if needed */
-                    table td { padding: 4px 8px !important; }
-                }
-            `}</style>
-
             <CommunicationModal 
                 isOpen={isCommModalOpen}
                 onClose={() => setIsCommModalOpen(false)}
