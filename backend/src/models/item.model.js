@@ -142,7 +142,7 @@ const itemSchema = new mongoose.Schema({
     // ── 8. STATUS & CONTROL ───────────────────────────────────────────────────
     isActive: { type: Boolean, default: true },
     isServiceItem: { type: Boolean, default: false },
-    allowNegativeStock: { type: Boolean, default: false },
+    allowNegativeStock: { type: Boolean, default: true },
     remarks: { type: String, trim: true, default: '' },
 
     // Meta

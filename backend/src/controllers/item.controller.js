@@ -90,6 +90,13 @@ export const createItem = asyncHandler(async (req, res) => {
     };
     delete data.financialYear;
 
+    // Default TRUE when omitted; explicit FALSE from Item Master is preserved.
+    if (data.allowNegativeStock === undefined || data.allowNegativeStock === null || data.allowNegativeStock === '') {
+        data.allowNegativeStock = true;
+    } else {
+        data.allowNegativeStock = data.allowNegativeStock === true || data.allowNegativeStock === 'true' || data.allowNegativeStock === 1 || data.allowNegativeStock === '1';
+    }
+
     // Auto-generate code if not provided
     if (!data.itemCode || String(data.itemCode).trim() === '') {
         data.itemCode = await generateItemCode(data.itemType);
@@ -483,6 +490,7 @@ export const importItemsExcel = asyncHandler(async (req, res) => {
                     points,
                     valuationRate,
                     isActive,
+                    allowNegativeStock: true,
                     createdBy: req.user.id
                 }
             });
@@ -550,7 +558,9 @@ export const importItemsExcel = asyncHandler(async (req, res) => {
                         existing.currentStock = (existing.currentStock || 0) + diff;
                     }
 
-                    Object.assign(existing, itemObj.itemData);
+                    // Re-import must not reset a manually chosen Allow -VE Stock value.
+                    const { allowNegativeStock, ...importUpdate } = itemObj.itemData;
+                    Object.assign(existing, importUpdate);
                     existing.updatedBy = req.user.id;
                     await existing.save();
 

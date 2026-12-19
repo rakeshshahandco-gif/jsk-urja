@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { createPurchaseOrder, getPurchaseOrderById, updatePurchaseOrder } from '@/services/purchaseApi';
 import { getSuppliers } from '@/services/purchaseApi';
@@ -7,12 +7,29 @@ import SearchableSelect from '@/components/ui/SearchableSelect';
 import { PATHS } from '@/routes/paths';
 import toast from 'react-hot-toast';
 import { BrandedLoader } from '@/components/ui';
-import { ArrowUp, ArrowDown } from 'lucide-react';
-import gridStyles from '@/features/purchase/styles/purchaseItemGrid.module.scss';
+import gridStyles from '@/features/purchase/styles/purchaseOrderFormItemGrid.module.scss';
 
 
-const inp = { padding: '9px 12px', background: '#fff', border: '1.5px solid #e2e8f0', borderRadius: '7px', color: '#1e293b', fontSize: '13px', outline: 'none', width: '100%', boxSizing: 'border-box', transition: 'border-color 0.2s' };
-const label = { fontSize: '11px', color: '#64748b', display: 'block', marginBottom: '4px', fontWeight: 600, letterSpacing: '0.02em' };
+const inp = { padding: '7px 10px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 6, color: '#374151', fontSize: 13, outline: 'none', width: '100%', boxSizing: 'border-box' };
+const label = { fontSize: 11, color: '#64748b', display: 'block', marginBottom: 4, fontWeight: 600, letterSpacing: '0.02em' };
+
+const Field = ({ label: lbl, children, style }) => (
+    <div style={style}>
+        <label style={label}>{lbl}</label>
+        {children}
+    </div>
+);
+const Section = ({ title, children, style }) => (
+    <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '14px 16px', marginBottom: 14, boxShadow: '0 1px 3px rgba(0,0,0,0.05)', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', ...style }}>
+        {title ? (
+            <h3 style={{ margin: '0 0 12px', fontSize: 12, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '1px solid #f3f4f6', paddingBottom: 8 }}>{title}</h3>
+        ) : null}
+        {children}
+    </div>
+);
+const Grid = ({ cols = 3, children }) => (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 10 }}>{children}</div>
+);
 
 const EMPTY_ITEM = { itemId: '', itemName: '', itemCode: '', description: '', hsnCode: '', uom: 'NOS', orderedQty: 1, rate: 0, discountPercent: 0, taxPercent: 18, itemGroup: '', additionalNotes: '' };
 
@@ -26,6 +43,7 @@ export default function PurchaseOrderFormPage() {
     const isEdit = !!id;
     const [loading, setLoading] = useState(isEdit);
     const [saving, setSaving] = useState(false);
+    const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
     const [suppliers, setSuppliers] = useState([]);
     const [items, setItems] = useState([]);
 
@@ -257,103 +275,89 @@ export default function PurchaseOrderFormPage() {
     };
 
     return (
-        <div style={{ padding: '28px', fontFamily: "'Inter', sans-serif", background: '#f8fafc', minHeight: '100vh', color: '#1e293b' }}>
-            <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
-                <button onClick={() => navigate(PATHS.PURCHASE.ORDERS)}
-                    style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '13px', cursor: 'pointer', padding: 0, marginBottom: '14px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    ← Back to Purchase Orders
+        <div style={{ fontFamily: "'Inter', sans-serif", background: '#f8f9fa', minHeight: '100vh', color: '#1e293b', overflowX: 'hidden' }}>
+            <div style={{ background: '#fff', borderBottom: '1px solid #e5e7eb', padding: '12px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                <button
+                    type="button"
+                    onClick={() => { if (window.confirm('Discard changes?')) navigate(PATHS.PURCHASE.ORDERS); }}
+                    style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 13, cursor: 'pointer', padding: 0, marginBottom: 6 }}
+                >
+                    ← Purchase Orders
                 </button>
-                <h1 style={{ margin: '0 0 24px', fontSize: '24px', fontWeight: 800, color: '#0f172a' }}>
-                    {isEdit ? '✎ Edit Purchase Order' : '🛒 New Purchase Order'}
+                <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
+                    {isEdit ? 'Edit Purchase Order' : 'New Purchase Order'}
                 </h1>
-                {loading ? <BrandedLoader size={120} /> : (
+            </div>
 
-                    <form onSubmit={handleSubmit} style={{ pointerEvents: saving ? 'none' : 'auto', opacity: saving ? 0.7 : 1 }}>
-                        <fieldset disabled={saving} style={{ border: 'none', padding: 0, margin: 0 }}>
-                        {/* PO Header */}
-                        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '24px', marginBottom: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                            <h2 style={{ margin: '0 0 16px', fontSize: '13px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.05em' }}>ORDER DETAILS</h2>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px' }}>
-                                {isEdit && header.poNumber && (
-                                    <div>
-                                        <span style={label}>PO Number</span>
-                                        <input value={header.poNumber} style={{ ...inp, background: '#f1f5f9', border: '1.5px solid #e2e8f0', color: '#64748b', fontWeight: 700 }} readOnly />
-                                    </div>
-                                )}
-                                <div style={{ gridColumn: isEdit && header.poNumber ? 'span 1' : 'span 2' }}>
-                                    <span style={label}>Supplier *</span>
+            <div style={{ padding: '16px 20px', maxWidth: '100%', minWidth: 0, margin: '0 auto', boxSizing: 'border-box' }}>
+                {loading ? <BrandedLoader size={120} /> : (
+                    <form onSubmit={handleSubmit} style={{ pointerEvents: saving ? 'none' : 'auto', opacity: saving ? 0.7 : 1, minWidth: 0, maxWidth: '100%' }}>
+                        <fieldset disabled={saving} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}>
+                        <Section title="Order Information">
+                            <Grid cols={4}>
+                                {isEdit && header.poNumber ? (
+                                    <Field label="PO Number">
+                                        <input value={header.poNumber} readOnly style={{ ...inp, background: '#f9fafb', fontWeight: 700, color: '#2563eb' }} />
+                                    </Field>
+                                ) : null}
+                                <Field label="PO Date *">
+                                    <input type="date" value={header.poDate} onChange={e => setH('poDate', e.target.value)} style={inp} required />
+                                </Field>
+                                <Field label="Supplier *" style={{ gridColumn: 'span 2' }}>
                                     <select value={header.supplierId} onChange={e => handleSupplierChange(e.target.value)} style={{ ...inp, cursor: 'pointer' }} required>
                                         <option value="">— Select Supplier —</option>
                                         {suppliers.map(s => <option key={s._id} value={s._id}>{s.supplierName} ({s.supplierCode})</option>)}
                                     </select>
-                                </div>
-                                <div>
-                                    <span style={label}>PO Date *</span>
-                                    <input type="date" value={header.poDate} onChange={e => setH('poDate', e.target.value)} style={inp} required />
-                                </div>
-                                <div style={{ gridColumn: 'span 2' }}>
-                                    <span style={label}>Supplier Address</span>
-                                    <input value={header.supplierAddress} style={{ ...inp, background: '#f8fafc', border: '1.5px solid #e2e8f0', color: '#64748b' }} readOnly placeholder="Address will show once supplier is selected" />
-                                </div>
-                                <div>
-                                    <span style={label}>Supplier GST Number</span>
-                                    <input value={header.supplierGstNumber} style={{ ...inp, background: '#f8fafc', border: '1.5px solid #e2e8f0', color: '#64748b' }} readOnly placeholder="GST Number" />
-                                </div>
-                                <div>
-                                    <span style={label}>Expected Delivery</span>
-                                    <input type="date" value={header.expectedDeliveryDate} onChange={e => setH('expectedDeliveryDate', e.target.value)} style={inp} />
-                                </div>
-                                <div>
-                                    <span style={label}>Payment Terms</span>
-                                    <input value={header.paymentTerms} onChange={e => setH('paymentTerms', e.target.value)} style={inp} placeholder="e.g. 30 Days, COD" />
-                                </div>
-                                <div>
-                                    <span style={label}>Warehouse / Store</span>
-                                    <input value={header.warehouse} onChange={e => setH('warehouse', e.target.value)} style={inp} placeholder="Store location" />
-                                </div>
-                            </div>
-                        </div>
+                                </Field>
+                            </Grid>
 
-                        {/* Transportation & Freight */}
-                        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '24px', marginBottom: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                            <h2 style={{ margin: '0 0 16px', fontSize: '13px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.05em' }}>🚚 TRANSPORTATION & FREIGHT</h2>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px' }}>
-                                <div>
-                                    <span style={label}>Transporter Name</span>
-                                    <input value={header.transporterName} onChange={e => setH('transporterName', e.target.value)} style={inp} placeholder="e.g. Blue Dart" />
+                            <button
+                                type="button"
+                                onClick={() => setMoreDetailsOpen((v) => !v)}
+                                style={{ marginTop: 12, padding: 0, border: 'none', background: 'none', color: '#2563eb', fontSize: 12, fontWeight: 650, cursor: 'pointer', textDecoration: 'underline' }}
+                            >
+                                {moreDetailsOpen ? 'Hide More Details' : 'More Details (Address / Transport)'}
+                            </button>
+                            {moreDetailsOpen && (
+                                <div style={{ marginTop: 12 }}>
+                                    <Grid cols={3}>
+                                        <Field label="Supplier Address" style={{ gridColumn: 'span 2' }}>
+                                            <input value={header.supplierAddress} readOnly style={{ ...inp, background: '#f8fafc', color: '#64748b' }} placeholder="Address will show once supplier is selected" />
+                                        </Field>
+                                        <Field label="Supplier GST Number">
+                                            <input value={header.supplierGstNumber} readOnly style={{ ...inp, background: '#f8fafc', color: '#64748b' }} placeholder="GST Number" />
+                                        </Field>
+                                        <Field label="Transporter Name">
+                                            <input value={header.transporterName} onChange={e => setH('transporterName', e.target.value)} style={inp} placeholder="e.g. Blue Dart" />
+                                        </Field>
+                                        <Field label="Vehicle No">
+                                            <input value={header.vehicleNo} onChange={e => setH('vehicleNo', e.target.value)} style={inp} placeholder="e.g. GJ01AB1234" />
+                                        </Field>
+                                        <Field label="LR / Bilty No">
+                                            <input value={header.lrNumber} onChange={e => setH('lrNumber', e.target.value)} style={inp} placeholder="LR Number" />
+                                        </Field>
+                                    </Grid>
                                 </div>
-                                <div>
-                                    <span style={label}>Vehicle No</span>
-                                    <input value={header.vehicleNo} onChange={e => setH('vehicleNo', e.target.value)} style={inp} placeholder="e.g. GJ01AB1234" />
-                                </div>
-                                <div>
-                                    <span style={label}>LR / Bilty No</span>
-                                    <input value={header.lrNumber} onChange={e => setH('lrNumber', e.target.value)} style={inp} placeholder="LR Number" />
-                                </div>
-                            </div>
-                        </div>
+                            )}
+                        </Section>
 
-                        {/* Line Items */}
-                        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '24px', marginBottom: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                                <h2 style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.05em' }}>ITEMS</h2>
-                                <button type="button" onClick={addItem} style={{ padding: '6px 14px', background: '#e2e8f0', color: '#475569', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 700 }}>+ Add Row</button>
-                            </div>
+                        <Section title="Items">
                             <div className={gridStyles.wrap}>
                                 <table className={gridStyles.table}>
                                     <thead>
                                         <tr>
-                                            <th className={`${gridStyles.th} ${gridStyles.colSr} ${gridStyles.stickyLeft1}`}>Sr</th>
-                                            <th className={`${gridStyles.th} ${gridStyles.colItem} ${gridStyles.stickyLeft2}`}>Item</th>
+                                            <th className={`${gridStyles.th} ${gridStyles.colSr}`}>Sr</th>
+                                            <th className={`${gridStyles.th} ${gridStyles.colCode}`}>Item Code</th>
+                                            <th className={`${gridStyles.th} ${gridStyles.colDesc}`}>Description</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colGroup}`}>Group</th>
-                                            <th className={`${gridStyles.th} ${gridStyles.colNotes}`}>Additional Notes</th>
-                                            <th className={`${gridStyles.th} ${gridStyles.colHsn}`}>HSN/SAC</th>
+                                            <th className={`${gridStyles.th} ${gridStyles.colNotes}`}>Notes</th>
+                                            <th className={`${gridStyles.th} ${gridStyles.colHsn}`}>HSN</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colUom}`}>UOM</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colQty} ${gridStyles.center}`}>Qty</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colRate} ${gridStyles.num}`}>Rate</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colTaxable} ${gridStyles.num}`}>Taxable</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colTotal} ${gridStyles.num}`}>Total</th>
-                                            <th className={`${gridStyles.th} ${gridStyles.colAction} ${gridStyles.stickyRight}`} />
+                                            <th className={`${gridStyles.th} ${gridStyles.colAction}`}>Action</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -361,8 +365,8 @@ export default function PurchaseOrderFormPage() {
                                             const c = calcRow(item);
                                             return (
                                                 <tr key={i}>
-                                                    <td className={`${gridStyles.td} ${gridStyles.colSr} ${gridStyles.stickyLeft1}`} style={{ color: '#94a3b8' }}>{i + 1}</td>
-                                                    <td className={`${gridStyles.td} ${gridStyles.colItem} ${gridStyles.stickyLeft2}`}>
+                                                    <td className={`${gridStyles.td} ${gridStyles.colSr}`} style={{ color: '#94a3b8' }}>{i + 1}</td>
+                                                    <td className={`${gridStyles.td} ${gridStyles.colCode}`}>
                                                         <SearchableSelect
                                                             options={items.map(it => ({
                                                                 value: it._id,
@@ -374,17 +378,28 @@ export default function PurchaseOrderFormPage() {
                                                             onKeyDown={(e) => handleRowKeyDown(e, i, 1)}
                                                             data-row={i}
                                                             data-col={1}
-                                                            placeholder="— Search Item —"
+                                                            style={{ minWidth: 0, maxWidth: '100%' }}
+                                                            dropdownMinWidth={280}
+                                                            placeholder="Item Code..."
+                                                        />
+                                                    </td>
+                                                    <td className={`${gridStyles.td} ${gridStyles.colDesc}`}>
+                                                        <input
+                                                            value={item.description || item.itemName || ''}
+                                                            readOnly
+                                                            className={`${gridStyles.inp} ${gridStyles.readonly}`}
+                                                            placeholder="Description"
+                                                            tabIndex={-1}
                                                         />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colGroup}`}>
-                                                        <input value={item.itemGroup} onChange={e => setItem(i, 'itemGroup', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 2)} data-row={i} data-col={2} placeholder="Item Group" className={gridStyles.inp} />
+                                                        <input value={item.itemGroup} onChange={e => setItem(i, 'itemGroup', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 2)} data-row={i} data-col={2} placeholder="Group" className={gridStyles.inp} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colNotes}`}>
-                                                        <input value={item.additionalNotes} onChange={e => setItem(i, 'additionalNotes', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 3)} data-row={i} data-col={3} placeholder="Additional Notes" className={gridStyles.inp} />
+                                                        <input value={item.additionalNotes} onChange={e => setItem(i, 'additionalNotes', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 3)} data-row={i} data-col={3} placeholder="Notes" className={gridStyles.inp} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colHsn}`}>
-                                                        <input value={item.hsnCode} onChange={e => setItem(i, 'hsnCode', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 4)} data-row={i} data-col={4} placeholder="HSN/SAC" className={gridStyles.inp} />
+                                                        <input value={item.hsnCode} onChange={e => setItem(i, 'hsnCode', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 4)} data-row={i} data-col={4} placeholder="HSN" className={gridStyles.inp} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colUom}`}>
                                                         <input value={item.uom} onChange={e => setItem(i, 'uom', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 5)} data-row={i} data-col={5} className={gridStyles.inp} />
@@ -401,9 +416,9 @@ export default function PurchaseOrderFormPage() {
                                                     <td className={`${gridStyles.td} ${gridStyles.colTotal} ${gridStyles.num} ${gridStyles.moneyTotal}`}>
                                                         ₹{c.net.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                     </td>
-                                                    <td className={`${gridStyles.td} ${gridStyles.colAction} ${gridStyles.stickyRight}`}>
+                                                    <td className={`${gridStyles.td} ${gridStyles.colAction}`}>
                                                         {lineItems.length > 1 && (
-                                                            <button type="button" onClick={() => removeItem(i)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '14px' }}>✕</button>
+                                                            <button type="button" onClick={() => removeItem(i)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 14 }} aria-label="Remove item">✕</button>
                                                         )}
                                                     </td>
                                                 </tr>
@@ -412,68 +427,82 @@ export default function PurchaseOrderFormPage() {
                                     </tbody>
                                 </table>
                             </div>
+                            <button type="button" onClick={addItem} className={gridStyles.addBtn}>+ Add Item</button>
+                        </Section>
 
-                            {/* Totals Summary */}
-                            <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end' }}>
-                                <div style={{ background: '#f8fafc', borderRadius: '10px', padding: '16px 24px', border: '1px solid #e2e8f0', minWidth: '320px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '13px', color: '#64748b' }}>
-                                        <span>Item Taxable Amount</span>
-                                        <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{totals.itemTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', fontSize: '13px', color: '#64748b', padding: '4px 0' }}>
-                                        <span>Freight / Shipping</span>
-                                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                            <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                                                <input type="number" min="0" step="0.01" value={header.freightAmount} onChange={e => setH('freightAmount', e.target.value)} style={{ ...inp, width: '70px', padding: '4px 8px' }} placeholder="Amt" title="Freight Amount" />
-                                                <span style={{ fontSize: '10px', color: '#94a3b8' }}>@</span>
-                                                <input type="number" min="0" max="100" value={header.freightGstRate || (lineItems[0]?.taxPercent || 18)} onChange={e => setH('freightGstRate', e.target.value)} style={{ ...inp, width: '45px', padding: '4px 4px', textAlign: 'center' }} placeholder="%" title="Freight GST %" />
-                                                <span style={{ fontSize: '10px', color: '#94a3b8' }}>%</span>
-                                            </div>
-                                            <span style={{ color: '#1e293b', fontWeight: 600, minWidth: '70px', textAlign: 'right' }}>₹{freight.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                                        </div>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', padding: '8px 0', borderTop: '1px dashed #cbd5e1', borderBottom: '1px dashed #cbd5e1', fontSize: '14px', color: '#0f172a', fontWeight: 700 }}>
-                                        <span>Total Taxable</span>
-                                        <span>₹{totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                                    </div>
+                        <div className={gridStyles.summaryGrid}>
+                            <Section title="Terms & Delivery Notes">
+                                <Grid cols={1}>
+                                    <Field label="Payment Terms">
+                                        <input value={header.paymentTerms} onChange={e => setH('paymentTerms', e.target.value)} style={inp} placeholder="e.g. 30 Days, COD" />
+                                    </Field>
+                                    <Field label="Expected Delivery">
+                                        <input type="date" value={header.expectedDeliveryDate} onChange={e => setH('expectedDeliveryDate', e.target.value)} style={inp} />
+                                    </Field>
+                                    <Field label="Warehouse / Store">
+                                        <input value={header.warehouse} onChange={e => setH('warehouse', e.target.value)} style={inp} placeholder="Store location" />
+                                    </Field>
+                                </Grid>
+                            </Section>
 
-                                    {header.gstType === 'IGST' ? (
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '13px', color: '#64748b' }}>
-                                            <span>IGST {lineItems[0]?.taxPercent != null ? `${lineItems[0].taxPercent}%` : ''} (+)</span>
-                                            <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                            <Section title="Amount Summary">
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13, color: '#64748b' }}>
+                                    <span>Item Taxable Amount</span>
+                                    <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{totals.itemTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, fontSize: 13, color: '#64748b', padding: '4px 0' }}>
+                                    <span>Freight / Shipping</span>
+                                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                                            <input type="number" min="0" step="0.01" value={header.freightAmount} onChange={e => setH('freightAmount', e.target.value)} style={{ ...inp, width: 70, padding: '4px 8px' }} placeholder="Amt" title="Freight Amount" />
+                                            <span style={{ fontSize: 10, color: '#94a3b8' }}>@</span>
+                                            <input type="number" min="0" max="100" value={header.freightGstRate || (lineItems[0]?.taxPercent || 18)} onChange={e => setH('freightGstRate', e.target.value)} style={{ ...inp, width: 45, padding: '4px 4px', textAlign: 'center' }} placeholder="%" title="Freight GST %" />
+                                            <span style={{ fontSize: 10, color: '#94a3b8' }}>%</span>
                                         </div>
-                                    ) : (
-                                        <>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '13px', color: '#64748b' }}>
-                                                <span>CGST {lineItems[0]?.taxPercent != null ? `${(Number(lineItems[0].taxPercent) / 2)}%` : ''} (+)</span>
-                                                <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{fmt(totalTax / 2).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                                            </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '13px', color: '#64748b' }}>
-                                                <span>SGST {lineItems[0]?.taxPercent != null ? `${(Number(lineItems[0].taxPercent) / 2)}%` : ''} (+)</span>
-                                                <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{fmt(totalTax / 2).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                                            </div>
-                                        </>
-                                    )}
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '13px', color: '#4b5563', fontWeight: 600, borderTop: '1px solid #e2e8f0', paddingTop: '8px' }}>
-                                        <span>Total Tax Amount</span>
-                                        <span>₹{totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                                    </div>
-                                    <div style={{ borderTop: '2px solid #059669', marginTop: '10px', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '20px', color: '#059669' }}>
-                                        <span>Grand Total</span>
-                                        <span>₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 0 })}</span>
+                                        <span style={{ color: '#1e293b', fontWeight: 600, minWidth: 70, textAlign: 'right' }}>₹{freight.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                                     </div>
                                 </div>
-                            </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, padding: '8px 0', borderTop: '1px dashed #cbd5e1', borderBottom: '1px dashed #cbd5e1', fontSize: 14, color: '#0f172a', fontWeight: 700 }}>
+                                    <span>Total Taxable</span>
+                                    <span>₹{totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                </div>
+
+                                {header.gstType === 'IGST' ? (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13, color: '#64748b' }}>
+                                        <span>IGST {lineItems[0]?.taxPercent != null ? `${lineItems[0].taxPercent}%` : ''} (+)</span>
+                                        <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13, color: '#64748b' }}>
+                                            <span>CGST {lineItems[0]?.taxPercent != null ? `${(Number(lineItems[0].taxPercent) / 2)}%` : ''} (+)</span>
+                                            <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{fmt(totalTax / 2).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13, color: '#64748b' }}>
+                                            <span>SGST {lineItems[0]?.taxPercent != null ? `${(Number(lineItems[0].taxPercent) / 2)}%` : ''} (+)</span>
+                                            <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{fmt(totalTax / 2).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                        </div>
+                                    </>
+                                )}
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13, color: '#4b5563', fontWeight: 600, borderTop: '1px solid #e2e8f0', paddingTop: 8 }}>
+                                    <span>Total Tax Amount</span>
+                                    <span>₹{totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                </div>
+                                <div style={{ borderTop: '2px solid #059669', marginTop: 10, paddingTop: 10, display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: 20, color: '#059669' }}>
+                                    <span>Total Order Value</span>
+                                    <span>₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 0 })}</span>
+                                </div>
+                            </Section>
                         </div>
 
-                        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+                        <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', marginTop: 8, padding: '16px 0', borderTop: '1px solid #e5e7eb', flexWrap: 'wrap' }}>
                             <button type="button" onClick={() => { if (window.confirm('Discard changes?')) navigate(-1); }}
-                                style={{ padding: '10px 24px', borderRadius: '8px', background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0', cursor: 'pointer', fontWeight: 600 }}>
+                                style={{ padding: '10px 24px', borderRadius: 8, background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0', cursor: 'pointer', fontWeight: 600 }}>
                                 Cancel
                             </button>
                             <button type="submit" disabled={saving}
-                                style={{ padding: '10px 28px', borderRadius: '8px', background: saving ? '#cbd5e1' : '#2563eb', color: '#fff', border: 'none', cursor: saving ? 'not-allowed' : 'pointer', fontWeight: 700, fontSize: '14px', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.2)' }}>
-                                {saving ? (isEdit ? 'Updating...' : 'Creating...') : (isEdit ? '💾 Update Purchase Order' : '📤 Create Purchase Order')}
+                                style={{ padding: '10px 28px', borderRadius: 8, background: saving ? '#cbd5e1' : '#2563eb', color: '#fff', border: 'none', cursor: saving ? 'not-allowed' : 'pointer', fontWeight: 700, fontSize: 14, boxShadow: '0 4px 12px rgba(37, 99, 235, 0.2)' }}>
+                                {saving ? (isEdit ? 'Updating...' : 'Creating...') : (isEdit ? 'Update Purchase Order' : 'Create Purchase Order')}
                             </button>
                         </div>
                         </fieldset>

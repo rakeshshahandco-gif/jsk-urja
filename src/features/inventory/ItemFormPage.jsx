@@ -80,7 +80,7 @@ const DEFAULT = {
     technical: { wattage: '', inputVoltage: '', outputVoltage: '', outputCurrent: '', dimmingType: '', ipRating: '', surgeProtection: '', efficiency: '' },
     textile: { ...TEXTILE_DEFAULT },
     purchaseAccount: '', salesAccount: '', inventoryAccount: '', cogsAccount: '',
-    isActive: true, isServiceItem: false, allowNegativeStock: false,
+    isActive: true, isServiceItem: false, allowNegativeStock: true,
     remarks: '',
 };
 
