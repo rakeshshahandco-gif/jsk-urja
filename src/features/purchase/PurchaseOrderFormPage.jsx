@@ -208,7 +208,7 @@ export default function PurchaseOrderFormPage() {
                 prev.focus();
             }
         } else if (e.key === 'Enter') {
-            const nextColTargets = [1, 2, 3, 4, 5, 6, 7];
+            const nextColTargets = [1, 2, 3, 4, 5, 6];
             const currentTargetIdx = nextColTargets.indexOf(colIdx);
             
             if (currentTargetIdx < nextColTargets.length - 1) {
@@ -350,7 +350,6 @@ export default function PurchaseOrderFormPage() {
                                             <th className={`${gridStyles.th} ${gridStyles.colCode}`}>Item Code</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colDesc}`}>Description</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colGroup}`}>Group</th>
-                                            <th className={`${gridStyles.th} ${gridStyles.colNotes}`}>Notes</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colHsn}`}>HSN</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colUom}`}>UOM</th>
                                             <th className={`${gridStyles.th} ${gridStyles.colQty} ${gridStyles.center}`}>Qty</th>
@@ -395,20 +394,17 @@ export default function PurchaseOrderFormPage() {
                                                     <td className={`${gridStyles.td} ${gridStyles.colGroup}`}>
                                                         <input value={item.itemGroup} onChange={e => setItem(i, 'itemGroup', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 2)} data-row={i} data-col={2} placeholder="Group" className={gridStyles.inp} />
                                                     </td>
-                                                    <td className={`${gridStyles.td} ${gridStyles.colNotes}`}>
-                                                        <input value={item.additionalNotes} onChange={e => setItem(i, 'additionalNotes', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 3)} data-row={i} data-col={3} placeholder="Notes" className={gridStyles.inp} />
-                                                    </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colHsn}`}>
-                                                        <input value={item.hsnCode} onChange={e => setItem(i, 'hsnCode', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 4)} data-row={i} data-col={4} placeholder="HSN" className={gridStyles.inp} />
+                                                        <input value={item.hsnCode} onChange={e => setItem(i, 'hsnCode', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 3)} data-row={i} data-col={3} placeholder="HSN" className={gridStyles.inp} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colUom}`}>
-                                                        <input value={item.uom} onChange={e => setItem(i, 'uom', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 5)} data-row={i} data-col={5} className={gridStyles.inp} />
+                                                        <input value={item.uom} onChange={e => setItem(i, 'uom', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 4)} data-row={i} data-col={4} className={gridStyles.inp} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colQty}`}>
-                                                        <input type="number" min="0.01" step="0.01" value={item.orderedQty} onChange={e => setItem(i, 'orderedQty', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 6)} data-row={i} data-col={6} className={`no-spin ${gridStyles.tableInpNum}`} style={{ textAlign: 'center' }} />
+                                                        <input type="number" min="0.01" step="0.01" value={item.orderedQty} onChange={e => setItem(i, 'orderedQty', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 5)} data-row={i} data-col={5} className={`no-spin ${gridStyles.tableInpNum}`} style={{ textAlign: 'center' }} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colRate}`}>
-                                                        <input type="number" min="0" step="0.01" value={item.rate} onChange={e => setItem(i, 'rate', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 7)} data-row={i} data-col={7} className={`no-spin ${gridStyles.tableInpNum}`} />
+                                                        <input type="number" min="0" step="0.01" value={item.rate} onChange={e => setItem(i, 'rate', e.target.value)} onKeyDown={(e) => handleRowKeyDown(e, i, 6)} data-row={i} data-col={6} className={`no-spin ${gridStyles.tableInpNum}`} />
                                                     </td>
                                                     <td className={`${gridStyles.td} ${gridStyles.colTaxable} ${gridStyles.num} ${gridStyles.money}`}>
                                                         ₹{c.net.toLocaleString('en-IN', { minimumFractionDigits: 2 })}

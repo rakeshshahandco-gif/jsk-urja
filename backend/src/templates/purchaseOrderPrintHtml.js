@@ -35,21 +35,54 @@ function rowUnits(item) {
     return Math.min(4, Math.max(1, Math.ceil(`${name} ${extra}`.trim().length / 42)));
 }
 
-function paginate(items = []) {
+function rowHeightMm(item) {
+    return 6.8 * rowUnits(item);
+}
+
+function itemsHeightMm(items = []) {
+    return items.reduce((sum, item) => sum + rowHeightMm(item), 0);
+}
+
+function takeRowsWithinBudget(items, maxItems, budgetMm) {
+    const taken = [];
+    let used = 0;
+    for (const item of items) {
+        if (taken.length >= maxItems) break;
+        const next = rowHeightMm(item);
+        if (taken.length && used + next > budgetMm) break;
+        taken.push(item);
+        used += next;
+    }
+    if (!taken.length && items.length) taken.push(items[0]);
+    return taken;
+}
+
+function paginate(items = [], remarks = '') {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return [[]];
+    const remarksMm = String(remarks || '').trim() ? 8 : 0;
+    if (itemsHeightMm(list) + 164 + remarksMm <= 262) return [list];
+
     const pages = [];
-    let current = [];
-    let units = 0;
-    items.forEach((item) => {
-        const next = rowUnits(item);
-        if (current.length && (current.length >= 10 || units + next > 10)) {
-            pages.push(current);
-            current = [];
-            units = 0;
+    let remaining = list.slice();
+    while (remaining.length) {
+        const isFirst = pages.length === 0;
+        const overhead = isFirst ? 98 : 46;
+        const close = (isFirst ? 164 : 112) + remarksMm;
+        const maxItems = isFirst ? 20 : 30;
+        if (remaining.length <= maxItems && itemsHeightMm(remaining) + close <= 262) {
+            pages.push(remaining);
+            break;
         }
-        current.push(item);
-        units += next;
-    });
-    if (current.length || pages.length === 0) pages.push(current);
+        const leaveForLater = remaining.length > 1 ? remaining.length - 1 : remaining.length;
+        const taken = takeRowsWithinBudget(
+            remaining,
+            Math.min(maxItems, leaveForLater),
+            262 - overhead - 4,
+        );
+        pages.push(taken);
+        remaining = remaining.slice(taken.length);
+    }
     return pages;
 }
 
@@ -82,7 +115,7 @@ function chip(label, value) {
 
 export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets = {}) {
     const items = po.items || [];
-    const pages = paginate(items);
+    const pages = paginate(items, po.remarks);
     const amounts = computeExistingPoPdfAmounts(po);
     const amountInWords = po.amountInWords || numberToWords(amounts.grandTotal);
     const logo = assets.logoBase64 || '';
@@ -91,6 +124,7 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
     const supplierAddress = po.supplierAddress || (po.supplierId?.address ? `${po.supplierId.address}, ${po.supplierId.city || ''}, ${po.supplierId.state || ''}` : '');
     const signName = po.createdBy?.name || user?.name || '';
     const signMobile = po.createdBy?.mobile || user?.mobile || '';
+    const expectedDelivery = po.expectedDeliveryDate ? fmtDate(po.expectedDeliveryDate) : '';
 
     const pageHtml = pages.map((pageItems, pageIdx) => {
         const isFirst = pageIdx === 0;
@@ -110,10 +144,10 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
             </tr>`;
         }).join('');
 
-        return `<section class="page">
+        return `<section class="page${isLast ? ' page-last' : ''}">
             <header class="head${isFirst ? '' : ' compact'}">
                 <div class="logo">${logo ? `<img src="${logo}" alt="logo" />` : ''}</div>
-                <div>
+                <div class="company">
                     <div class="cname">${esc(company.companyName || '')}</div>
                     ${isFirst ? `<div class="cmeta">
                         ${company.address ? `<div>${esc(company.address)}</div>` : ''}
@@ -121,7 +155,7 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
                         <div>${company.phone ? `Phone: ${esc(company.phone)}` : ''}${company.phone && company.email ? ' | ' : ''}${company.email ? `Email: ${esc(company.email)}` : ''}</div>
                         ${company.gstNumber ? `<div><strong>GSTIN: ${esc(company.gstNumber)}</strong></div>` : ''}
                         ${company.panNumber ? `<div><strong>PAN: ${esc(company.panNumber)}</strong></div>` : ''}
-                    </div>` : `<div class="cmeta">${company.gstNumber ? `GSTIN: ${esc(company.gstNumber)}` : ''}</div>`}
+                    </div>` : `<div class="cmeta">${esc(po.poNumber)}${company.gstNumber ? ` | GSTIN: ${esc(company.gstNumber)}` : ''}</div>`}
                 </div>
                 <div class="doc">
                     <h1>PURCHASE ORDER</h1>
@@ -150,6 +184,7 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
             <div class="dispatch">
                 ${chip('Mode of Dispatch', po.dispatchMode || 'By Road')}
                 ${chip('Terms of Payment', po.paymentTerms || '—')}
+                ${chip('Expected Delivery', expectedDelivery)}
                 ${chip('Transporter', po.transporterName)}
                 ${chip('Vehicle', po.vehicleNo)}
                 ${chip('LR No.', po.lrNumber)}
@@ -157,8 +192,8 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
             </div>` : ''}
             <table class="items">
                 <colgroup>
-                    <col style="width:6%"><col style="width:14%"><col style="width:32%"><col style="width:10%">
-                    <col style="width:8%"><col style="width:7%"><col style="width:11%"><col style="width:12%">
+                    <col style="width:6%"><col style="width:14%"><col style="width:34%"><col style="width:10%">
+                    <col style="width:8%"><col style="width:7%"><col style="width:10%"><col style="width:11%">
                 </colgroup>
                 <thead><tr>
                     <th>Sr. No.</th><th>Item Code</th><th>Item Description</th><th>HSN/SAC</th>
@@ -201,8 +236,8 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
             </div>` : ''}
             <footer class="foot">
                 <span>${esc(po.poNumber)}</span>
-                <span>Page ${pageIdx + 1} of ${pages.length}</span>
                 <span>${esc(company.companyName || '')}</span>
+                <span>Page ${pageIdx + 1} of ${pages.length}</span>
             </footer>
         </section>`;
     }).join('');
@@ -213,50 +248,56 @@ export function buildPurchaseOrderPrintHtml(po, company = {}, user = {}, assets 
 <meta charset="UTF-8" />
 <style>
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-  .page { width: 210mm; min-height: 297mm; padding: 8mm; display: flex; flex-direction: column; page-break-after: always; }
-  .page:last-child { page-break-after: auto; }
-  .head { display: grid; grid-template-columns: 18mm 1fr 52mm; gap: 3mm; border-bottom: 1.5px solid #000; padding-bottom: 2mm; margin-bottom: 2mm; }
-  .head.compact { grid-template-columns: 14mm 1fr 48mm; }
-  .logo img { max-height: 52px; max-width: 18mm; object-fit: contain; }
-  .cname { font-size: 12.5pt; font-weight: 800; line-height: 1.15; max-height: 2.4em; overflow: hidden; }
-  .cmeta { font-size: 8pt; line-height: 1.25; margin-top: 0.6mm; }
-  .doc { text-align: right; font-size: 8.5pt; }
-  .doc h1 { margin: 0; font-size: 13pt; }
-  .pono { font-size: 10.5pt; font-weight: 800; margin: 0.6mm 0; }
-  .parties { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #000; margin-bottom: 1.8mm; }
-  .parties > div { padding: 1.6mm 2.2mm; font-size: 8.5pt; }
-  .parties > div + div { border-left: 1px solid #000; }
-  .plabel { font-size: 8pt; font-weight: 800; text-transform: uppercase; border-bottom: 1px solid #000; margin-bottom: 1mm; }
-  .pname { font-size: 10pt; font-weight: 800; }
-  .dispatch { display: flex; flex-wrap: wrap; gap: 1.5mm 4mm; border: 1px solid #000; padding: 1.2mm 2.2mm; margin-bottom: 1.8mm; font-size: 8.5pt; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+  .page { width: 210mm; height: 285mm; padding: 8mm; display: flex; flex-direction: column; page-break-after: always; overflow: hidden; border: 1px solid #111; }
+  .page-last { page-break-after: auto; }
+  .head { display: grid; grid-template-columns: 38mm 1fr 54mm; gap: 3.5mm; align-items: center; border-bottom: 1.6px solid #111; padding-bottom: 2.4mm; margin-bottom: 2.4mm; }
+  .head.compact { grid-template-columns: 32mm 1fr 54mm; padding-bottom: 1.6mm; margin-bottom: 1.8mm; }
+  .logo { width: 40mm; min-height: 18mm; display: flex; align-items: center; overflow: hidden; }
+  .head.compact .logo { width: 32mm; min-height: 14mm; }
+  .logo img { max-height: 18mm; max-width: 38mm; object-fit: contain; display: block; }
+  .head.compact .logo img { max-height: 14mm; max-width: 30mm; }
+  .company { text-align: center; min-width: 0; }
+  .cname { font-size: 12.75pt; font-weight: 800; line-height: 1.15; }
+  .cmeta { font-size: 8.75pt; line-height: 1.28; margin-top: 0.8mm; }
+  .doc { text-align: right; font-size: 9pt; }
+  .doc h1 { margin: 0; font-size: 14pt; font-weight: 800; }
+  .pono { font-size: 11pt; font-weight: 800; margin: 0.8mm 0; }
+  .parties { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #111; margin-bottom: 2mm; }
+  .parties > div { padding: 1.8mm 2.4mm; font-size: 9pt; }
+  .parties > div + div { border-left: 1px solid #111; }
+  .plabel { font-size: 8.5pt; font-weight: 800; text-transform: uppercase; border-bottom: 1px solid #111; margin-bottom: 1.1mm; }
+  .pname { font-size: 10.5pt; font-weight: 800; }
+  .dispatch { display: flex; flex-wrap: wrap; gap: 1.4mm 4.5mm; border: 1px solid #111; padding: 1.4mm 2.4mm; margin-bottom: 2mm; font-size: 9pt; }
+  .chip { white-space: nowrap; }
   table.items { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  table.items th, table.items td { border: 0.4pt solid #000; padding: 1.1mm 1.2mm; vertical-align: top; font-size: 10pt; overflow-wrap: anywhere; }
-  table.items th { background: #dbeafe; font-size: 8pt; text-align: center; }
+  table.items th, table.items td { border: 0.5pt solid #111; padding: 1.25mm 1.3mm; vertical-align: top; font-size: 9.5pt; overflow-wrap: anywhere; word-break: break-word; }
+  table.items th { background: #dbeafe; font-size: 8.5pt; text-align: center; font-weight: 800; }
+  table.items thead { display: table-header-group; }
   table.items td.ctr { text-align: center; }
   table.items td.num, table.items th:nth-child(5), table.items th:nth-child(7), table.items th:nth-child(8) { text-align: right; }
   table.items tr { break-inside: avoid; page-break-inside: avoid; }
   .iname { font-weight: 700; }
   .iextra { font-size: 8.5pt; }
-  .continued { font-size: 8pt; font-style: italic; margin-top: 1mm; }
-  .summary { display: grid; grid-template-columns: 1.15fr 0.85fr; border: 1px solid #000; border-top: none; }
-  .words { padding: 1.8mm 2.2mm; border-right: 1px solid #000; font-size: 9pt; }
-  .slabel { font-size: 8pt; font-weight: 800; text-transform: uppercase; }
-  .wtext { font-weight: 700; margin-top: 0.6mm; }
+  .continued { font-size: 8.5pt; font-style: italic; margin-top: 1.2mm; }
+  .summary { display: grid; grid-template-columns: 1.15fr 0.85fr; border: 1px solid #111; border-top: none; }
+  .words { padding: 2mm 2.4mm; border-right: 1px solid #111; font-size: 9.5pt; }
+  .slabel { font-size: 8.5pt; font-weight: 800; text-transform: uppercase; }
+  .wtext { font-weight: 700; margin-top: 0.7mm; }
   table.totals { width: 100%; border-collapse: collapse; }
-  table.totals td { border-bottom: 0.4pt solid #999; padding: 1mm 2mm; font-size: 8.5pt; }
+  table.totals td { border-bottom: 0.4pt solid #999; padding: 1.05mm 2.1mm; font-size: 9pt; }
   table.totals td.lbl { text-align: right; font-weight: 700; }
-  table.totals td.val { text-align: right; width: 28mm; font-weight: 700; }
-  table.totals tr.grand td { background: #dcfce7; font-size: 10pt; font-weight: 800; }
-  .close { display: grid; grid-template-columns: 1.35fr 0.65fr; gap: 3mm; margin-top: 2mm; }
-  .close ol { margin: 0.6mm 0 0; padding-left: 4.5mm; font-size: 8pt; line-height: 1.3; }
-  .sign { border: 1px solid #000; min-height: 28mm; display: flex; flex-direction: column; }
-  .signhead { border-bottom: 1px solid #000; text-align: center; font-size: 8pt; font-weight: 800; padding: 1mm; }
-  .signbody { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 1.5mm; text-align: center; font-size: 8pt; }
+  table.totals td.val { text-align: right; width: 30mm; font-weight: 700; }
+  table.totals tr.grand td { background: #dcfce7; font-size: 10.5pt; font-weight: 800; }
+  .close { display: grid; grid-template-columns: 1.35fr 0.65fr; gap: 3mm; margin-top: 2.2mm; }
+  .close ol { margin: 0.7mm 0 0; padding-left: 4.6mm; font-size: 8.25pt; line-height: 1.32; }
+  .sign { border: 1px solid #111; min-height: 30mm; display: flex; flex-direction: column; }
+  .signhead { border-bottom: 1px solid #111; text-align: center; font-size: 8.5pt; font-weight: 800; padding: 1.1mm; background: #f8fafc; }
+  .signbody { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 1.6mm; text-align: center; font-size: 8.5pt; }
   .signbody img { max-height: 14mm; max-width: 42mm; object-fit: contain; }
   .signname { font-weight: 800; text-transform: uppercase; }
-  .signline { width: 42mm; border-top: 1px solid #000; margin-top: 1mm; padding-top: 0.6mm; font-weight: 800; }
-  .foot { margin-top: auto; padding-top: 1.5mm; border-top: 1px solid #000; display: flex; justify-content: space-between; font-size: 8pt; font-weight: 700; }
+  .signline { width: 44mm; border-top: 1px solid #111; margin-top: 1mm; padding-top: 0.6mm; font-weight: 800; }
+  .foot { margin-top: auto; padding-top: 1.6mm; border-top: 1px solid #111; display: flex; justify-content: space-between; font-size: 8.5pt; font-weight: 700; }
   @page { size: A4 portrait; margin: 0; }
 </style>
 </head>

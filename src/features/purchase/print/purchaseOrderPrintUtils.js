@@ -2,6 +2,18 @@
 
 export const PO_PRINT_ITEMS_PER_PAGE = 10;
 export const PO_PRINT_PAGE_MARGIN_MM = 8;
+/** Fits A4 even when Chrome print margins are about 0.19in top and bottom. */
+export const PO_PRINT_PAGE_HEIGHT_MM = 285;
+export const PO_PRINT_FIRST_PAGE_MAX_ITEMS = 20;
+export const PO_PRINT_NEXT_PAGE_MAX_ITEMS = 30;
+
+const PO_PRINT_CONTENT_MM = 262;
+const PO_PRINT_FIRST_OVERHEAD_MM = 98;
+const PO_PRINT_NEXT_OVERHEAD_MM = 46;
+const PO_PRINT_FIRST_CLOSE_MM = 164;
+const PO_PRINT_NEXT_CLOSE_MM = 112;
+const PO_PRINT_ROW_MM = 6.8;
+const PO_PRINT_CONTINUED_MM = 4;
 
 const fnum = (n) => parseFloat((Number(n) || 0).toFixed(2));
 
@@ -59,28 +71,67 @@ export function poItemRowUnits(item = {}) {
     return Math.min(4, lines);
 }
 
+function poItemRowHeightMm(item = {}) {
+    return PO_PRINT_ROW_MM * poItemRowUnits(item);
+}
+
+function poItemsHeightMm(items = []) {
+    return items.reduce((sum, item) => sum + poItemRowHeightMm(item), 0);
+}
+
+function takeRowsWithinBudget(items, maxItems, budgetMm) {
+    const taken = [];
+    let used = 0;
+    for (const item of items) {
+        if (taken.length >= maxItems) break;
+        const next = poItemRowHeightMm(item);
+        if (taken.length && used + next > budgetMm) break;
+        taken.push(item);
+        used += next;
+    }
+    if (!taken.length && items.length) taken.push(items[0]);
+    return taken;
+}
+
 /**
- * Max 10 normal item rows per page.
- * Long descriptions consume extra slots so text is not clipped.
+ * Single page when the approved closing block still fits.
+ * Multipage orders use available height, up to 20 items on page 1 and 30 later.
+ * The last page keeps room for GST summary, amount in words, terms and signature.
  */
-export function paginatePoItems(items = []) {
+export function paginatePoItems(items = [], options = {}) {
     const list = Array.isArray(items) ? items : [];
+    if (!list.length) return [[]];
+
+    const remarksMm = String(options.remarks || '').trim() ? 8 : 0;
+    const itemsMm = poItemsHeightMm(list);
+    if (itemsMm + PO_PRINT_FIRST_CLOSE_MM + remarksMm <= PO_PRINT_CONTENT_MM) {
+        return [list];
+    }
+
     const pages = [];
-    let current = [];
-    let units = 0;
+    let remaining = list.slice();
+    while (remaining.length) {
+        const isFirst = pages.length === 0;
+        const overhead = isFirst ? PO_PRINT_FIRST_OVERHEAD_MM : PO_PRINT_NEXT_OVERHEAD_MM;
+        const close = (isFirst ? PO_PRINT_FIRST_CLOSE_MM : PO_PRINT_NEXT_CLOSE_MM) + remarksMm;
+        const maxItems = isFirst ? PO_PRINT_FIRST_PAGE_MAX_ITEMS : PO_PRINT_NEXT_PAGE_MAX_ITEMS;
+        const remainingMm = poItemsHeightMm(remaining);
 
-    list.forEach((item) => {
-        const nextUnits = poItemRowUnits(item);
-        if (current.length && (current.length >= PO_PRINT_ITEMS_PER_PAGE || units + nextUnits > PO_PRINT_ITEMS_PER_PAGE)) {
-            pages.push(current);
-            current = [];
-            units = 0;
+        if (remaining.length <= maxItems && remainingMm + close <= PO_PRINT_CONTENT_MM) {
+            pages.push(remaining);
+            break;
         }
-        current.push(item);
-        units += nextUnits;
-    });
 
-    if (current.length || pages.length === 0) pages.push(current);
+        const leaveForLater = remaining.length > 1 ? remaining.length - 1 : remaining.length;
+        const taken = takeRowsWithinBudget(
+            remaining,
+            Math.min(maxItems, leaveForLater),
+            PO_PRINT_CONTENT_MM - overhead - PO_PRINT_CONTINUED_MM,
+        );
+        pages.push(taken);
+        remaining = remaining.slice(taken.length);
+    }
+
     return pages;
 }
 
