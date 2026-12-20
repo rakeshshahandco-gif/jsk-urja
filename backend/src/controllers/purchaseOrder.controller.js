@@ -10,6 +10,7 @@ import Joi from 'joi';
 import { getFYFromDate } from '../utils/fyUtils.js';
 import { getNextNumberFromSeries } from '../utils/numberingUtils.js';
 import { InvoiceSeries } from '../models/invoiceSeries.model.js';
+import { rememberPurchaseWarehouse } from '../services/purchaseWarehousePreference.service.js';
 
 // ── Joi Schemas ────────────────────────────────────────────────────────────────
 const poItemSchema = Joi.object({
@@ -146,6 +147,12 @@ export const createPO = asyncHandler(async (req, res) => {
         createdBy: req.user._id,
     });
 
+    try {
+        await rememberPurchaseWarehouse({ userId: req.user._id, warehouse: po.warehouse });
+    } catch (prefErr) {
+        console.error('PO warehouse preference save failed', prefErr);
+    }
+
     res.status(201).json(new ApiResponse(201, po, 'Purchase Order created'));
 });
 
@@ -231,6 +238,11 @@ export const updatePO = asyncHandler(async (req, res) => {
         }
 
         await session.commitTransaction();
+        try {
+            await rememberPurchaseWarehouse({ userId: req.user._id, warehouse: po.warehouse });
+        } catch (prefErr) {
+            console.error('PO warehouse preference save failed', prefErr);
+        }
         res.json(new ApiResponse(200, po, 'Purchase Order updated'));
     } catch (error) {
         await session.abortTransaction();

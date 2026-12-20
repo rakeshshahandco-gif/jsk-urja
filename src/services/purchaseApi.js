@@ -28,6 +28,9 @@ export const updatePurchaseOrder = async (id, data) => { const r = await api.put
 export const updatePOStatus = async (id, status) => { const r = await api.patch(`${PO}/${id}/status`, { status }); return r.data.data; };
 export const deletePurchaseOrder = async (id, reason) => { const r = await api.delete(`${PO}/${id}`, { data: { reason } }); return r.data; };
 export const restorePurchaseOrder = async (id) => { const r = await api.post(`${PO}/${id}/restore`); return r.data; };
+export const getPoWarehouseOptions = async () => { const r = await api.get(`${PO}/warehouse-options`); return r.data.data; };
+export const addPoWarehouse = async (name) => { const r = await api.post(`${PO}/warehouse-options`, { name }); return r.data.data; };
+export const updatePoWarehousePreference = async (body) => { const r = await api.patch(`${PO}/warehouse-preference`, body); return r.data.data; };
 
 // ── GRN ───────────────────────────────────────────────────────────────────────
 const GRN = '/grns';

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { createPurchaseOrder, getPurchaseOrderById, updatePurchaseOrder } from '@/services/purchaseApi';
+import { createPurchaseOrder, getPurchaseOrderById, updatePurchaseOrder, getPoWarehouseOptions, addPoWarehouse, updatePoWarehousePreference } from '@/services/purchaseApi';
 import { getSuppliers } from '@/services/purchaseApi';
 import { getItems } from '@/services/itemApi';
 import SearchableSelect from '@/components/ui/SearchableSelect';
@@ -37,6 +37,73 @@ const fmt = (n) => parseFloat((n || 0).toFixed(2));
 
 let globalIsSubmitting = false;
 
+const PurchaseOrderWarehouseField = ({
+    value, search, setSearch, options, open, setOpen, busy, defaultWarehouse, lastWarehouse, isEdit,
+    onSelect, onAdd, onSetDefault, onClearDefault,
+}) => {
+    const wrapRef = useRef(null);
+    const names = [...options];
+    if (value && !names.some((name) => name.toLowerCase() === String(value).toLowerCase())) names.unshift(value);
+    const term = String(search || '').trim().toLowerCase();
+    const filtered = term ? names.filter((name) => name.toLowerCase().includes(term)) : names;
+    const exactMatch = names.some((name) => name.toLowerCase() === term);
+
+    useEffect(() => {
+        const onDocClick = (e) => {
+            if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [setOpen]);
+
+    return (
+        <div ref={wrapRef} style={{ position: 'relative' }}>
+            <input
+                value={search}
+                disabled={busy}
+                onChange={(e) => {
+                    setSearch(e.target.value);
+                    setOpen(true);
+                    if (value) onSelect('');
+                }}
+                onFocus={() => setOpen(true)}
+                style={inp}
+                placeholder="Search or add warehouse"
+            />
+            {open && (
+                <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 'calc(100% + 4px)', background: '#fff', border: '1px solid #d1d5db', borderRadius: 8, boxShadow: '0 8px 20px rgba(15,23,42,0.08)', maxHeight: 220, overflowY: 'auto' }}>
+                    {filtered.map((name) => (
+                        <button
+                            key={name}
+                            type="button"
+                            onClick={() => onSelect(name)}
+                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 10px', border: 'none', background: value === name ? '#eff6ff' : '#fff', cursor: 'pointer', fontSize: 13, color: '#1e293b' }}
+                        >
+                            {name}{defaultWarehouse && defaultWarehouse.toLowerCase() === name.toLowerCase() ? '  · Default' : ''}
+                        </button>
+                    ))}
+                    {!filtered.length && <div style={{ padding: '8px 10px', fontSize: 12, color: '#94a3b8' }}>No matching warehouse</div>}
+                    <button
+                        type="button"
+                        disabled={busy || !term || exactMatch}
+                        onClick={() => onAdd(search)}
+                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 10px', border: 'none', borderTop: '1px solid #e5e7eb', background: '#f8fafc', cursor: busy || !term || exactMatch ? 'not-allowed' : 'pointer', fontSize: 12, fontWeight: 700, color: '#2563eb' }}
+                    >
+                        + Add New Warehouse{term && !exactMatch ? ` "${String(search).trim()}"` : ''}
+                    </button>
+                </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button type="button" disabled={busy || !value} onClick={onSetDefault} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 11, fontWeight: 600, cursor: busy || !value ? 'not-allowed' : 'pointer' }}>Set as Default</button>
+                <button type="button" disabled={busy || !defaultWarehouse} onClick={onClearDefault} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 11, fontWeight: 600, cursor: busy || !defaultWarehouse ? 'not-allowed' : 'pointer' }}>Clear Default</button>
+                <span style={{ fontSize: 11, color: '#64748b' }}>
+                    {defaultWarehouse ? `Default: ${defaultWarehouse}` : (lastWarehouse && !isEdit ? `Last used: ${lastWarehouse}` : 'No default warehouse')}
+                </span>
+            </div>
+        </div>
+    );
+};
+
 export default function PurchaseOrderFormPage() {
     const navigate = useNavigate();
     const { id } = useParams();
@@ -46,6 +113,11 @@ export default function PurchaseOrderFormPage() {
     const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
     const [suppliers, setSuppliers] = useState([]);
     const [items, setItems] = useState([]);
+    const [warehouseOptions, setWarehouseOptions] = useState([]);
+    const [warehousePref, setWarehousePref] = useState({ defaultWarehouse: '', lastWarehouse: '', suggestedWarehouse: '' });
+    const [warehouseMenuOpen, setWarehouseMenuOpen] = useState(false);
+    const [warehouseSearch, setWarehouseSearch] = useState('');
+    const [warehouseBusy, setWarehouseBusy] = useState(false);
 
     const [header, setHeader] = useState({
         supplierId: '', poDate: new Date().toISOString().split('T')[0],
@@ -91,18 +163,27 @@ export default function PurchaseOrderFormPage() {
     useEffect(() => {
         const loadInitialData = async () => {
             try {
-                const [supData, itemData] = await Promise.all([
+                const [supData, itemData, warehouseData] = await Promise.all([
                     getSuppliers({ limit: 200 }),
                     getItems({ limit: 5000, sortBy: 'itemName:asc' }),
+                    getPoWarehouseOptions().catch(() => ({ locations: [], defaultWarehouse: '', lastWarehouse: '', suggestedWarehouse: '' })),
                 ]);
                 setSuppliers(supData.suppliers || []);
                 const itemsList = Array.isArray(itemData.data) ? itemData.data : [];
                 // Sort by latest created first
                 const sorted = [...itemsList].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
                 setItems(sorted);
+                const locations = Array.isArray(warehouseData?.locations) ? warehouseData.locations : [];
+                setWarehouseOptions(locations.map((row) => row.name).filter(Boolean));
+                setWarehousePref({
+                    defaultWarehouse: warehouseData?.defaultWarehouse || '',
+                    lastWarehouse: warehouseData?.lastWarehouse || '',
+                    suggestedWarehouse: warehouseData?.suggestedWarehouse || '',
+                });
 
                 if (isEdit) {
                     const po = await getPurchaseOrderById(id);
+                    setWarehouseSearch(po.warehouse || '');
                     setHeader({
                         poNumber: po.poNumber,
                         status: po.status,
@@ -134,6 +215,9 @@ export default function PurchaseOrderFormPage() {
                         itemGroup: i.componentCategory || '',
                         additionalNotes: i.additionalNotes || ''
                     })));
+                } else if (warehouseData?.suggestedWarehouse) {
+                    setHeader((h) => ({ ...h, warehouse: h.warehouse || warehouseData.suggestedWarehouse }));
+                    setWarehouseSearch(warehouseData.suggestedWarehouse);
                 }
             } catch (err) {
                 toast.error('Failed to load data');
@@ -436,7 +520,76 @@ export default function PurchaseOrderFormPage() {
                                         <input type="date" value={header.expectedDeliveryDate} onChange={e => setH('expectedDeliveryDate', e.target.value)} style={inp} />
                                     </Field>
                                     <Field label="Warehouse / Store">
-                                        <input value={header.warehouse} onChange={e => setH('warehouse', e.target.value)} style={inp} placeholder="Store location" />
+                                        <PurchaseOrderWarehouseField
+                                            value={header.warehouse}
+                                            search={warehouseSearch}
+                                            setSearch={setWarehouseSearch}
+                                            options={warehouseOptions}
+                                            open={warehouseMenuOpen}
+                                            setOpen={setWarehouseMenuOpen}
+                                            busy={warehouseBusy}
+                                            defaultWarehouse={warehousePref.defaultWarehouse}
+                                            lastWarehouse={warehousePref.lastWarehouse}
+                                            isEdit={isEdit}
+                                            onSelect={(name) => {
+                                                setH('warehouse', name);
+                                                if (name) setWarehouseSearch(name);
+                                                setWarehouseMenuOpen(!name);
+                                            }}
+                                            onAdd={async (name) => {
+                                                const trimmed = String(name || '').trim().replace(/\s+/g, ' ');
+                                                if (!trimmed) return toast.error('Enter a Warehouse / Store name');
+                                                setWarehouseBusy(true);
+                                                try {
+                                                    const data = await addPoWarehouse(trimmed);
+                                                    const names = (data.locations || []).map((row) => row.name).filter(Boolean);
+                                                    setWarehouseOptions(names);
+                                                    const savedName = data.location?.name || trimmed;
+                                                    setH('warehouse', savedName);
+                                                    setWarehouseSearch(savedName);
+                                                    setWarehouseMenuOpen(false);
+                                                    toast.success(data.alreadyExists ? 'Warehouse / Store already exists' : 'Warehouse / Store saved');
+                                                } catch (err) {
+                                                    toast.error(err.response?.data?.message || err.message || 'Could not save warehouse');
+                                                } finally {
+                                                    setWarehouseBusy(false);
+                                                }
+                                            }}
+                                            onSetDefault={async () => {
+                                                if (!header.warehouse) return toast.error('Select a Warehouse / Store first');
+                                                setWarehouseBusy(true);
+                                                try {
+                                                    const data = await updatePoWarehousePreference({ defaultWarehouse: header.warehouse });
+                                                    setWarehousePref({
+                                                        defaultWarehouse: data.defaultWarehouse || '',
+                                                        lastWarehouse: data.lastWarehouse || '',
+                                                        suggestedWarehouse: data.suggestedWarehouse || '',
+                                                    });
+                                                    setWarehouseOptions((data.locations || []).map((row) => row.name).filter(Boolean));
+                                                    toast.success('Default warehouse saved');
+                                                } catch (err) {
+                                                    toast.error(err.response?.data?.message || err.message || 'Could not set default warehouse');
+                                                } finally {
+                                                    setWarehouseBusy(false);
+                                                }
+                                            }}
+                                            onClearDefault={async () => {
+                                                setWarehouseBusy(true);
+                                                try {
+                                                    const data = await updatePoWarehousePreference({ clearDefault: true });
+                                                    setWarehousePref({
+                                                        defaultWarehouse: data.defaultWarehouse || '',
+                                                        lastWarehouse: data.lastWarehouse || '',
+                                                        suggestedWarehouse: data.suggestedWarehouse || '',
+                                                    });
+                                                    toast.success('Default warehouse cleared');
+                                                } catch (err) {
+                                                    toast.error(err.response?.data?.message || err.message || 'Could not clear default warehouse');
+                                                } finally {
+                                                    setWarehouseBusy(false);
+                                                }
+                                            }}
+                                        />
                                     </Field>
                                 </Grid>
                             </Section>
