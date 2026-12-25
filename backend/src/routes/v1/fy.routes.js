@@ -1,6 +1,6 @@
 import express from 'express';
 import { protect, checkPermission } from '../../middlewares/auth.middleware.js';
-import { createFY, getFYs, getFYById, updateFY, deleteFY, getCurrentFY, setCurrentFY } from '../../controllers/fy.controller.js';
+import { createFY, getFYs, getFYById, getFYDependencies, updateFY, deleteFY, getCurrentFY, setCurrentFY } from '../../controllers/fy.controller.js';
 
 const router = express.Router();
 
@@ -10,6 +10,9 @@ router.route('/current')
 router.route('/')
     .get(protect, getFYs)
     .post(protect, checkPermission('admin.financial_year.manage'), createFY);
+
+router.route('/:id/dependencies')
+    .get(protect, getFYDependencies);
 
 router.route('/:id')
     .get(protect, getFYById)

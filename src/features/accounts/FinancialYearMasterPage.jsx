@@ -21,6 +21,7 @@ import {
 } from '@/components/ui';
 import { 
     getFinancialYears, 
+    getFinancialYearDependencies,
     createFinancialYear, 
     updateFinancialYear, 
     deleteFinancialYear,
@@ -190,64 +191,206 @@ const FinancialYearMaster = () => {
     );
 };
 
+const parseStatutoryIndianFY = (name) => {
+    const m = /^(\d{4})-(\d{4})$/.exec(String(name || '').trim());
+    if (!m) return null;
+    const startYear = Number(m[1]);
+    const endYear = Number(m[2]);
+    if (endYear !== startYear + 1) return null;
+    return {
+        startDate: `${startYear}-04-01`,
+        endDate: `${endYear}-03-31`,
+    };
+};
+
+const toYmd = (value) => {
+    if (!value) return '';
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+        return value.slice(0, 10);
+    }
+    return moment.utc(value).format('YYYY-MM-DD');
+};
+
 const FinancialYearForm = ({ fy, onSuccess }) => {
-    const [formData, setFormData] = useState(fy || {
-        name: '',
-        startDate: '',
-        endDate: '',
-        status: 'Active',
-        isCurrent: false,
-        remarks: ''
+    const [formData, setFormData] = useState({
+        name: fy?.name || '',
+        startDate: fy?.startDate ? toYmd(fy.startDate) : '',
+        endDate: fy?.endDate ? toYmd(fy.endDate) : '',
+        status: fy?.status || 'Active',
+        isCurrent: Boolean(fy?.isCurrent),
+        remarks: fy?.remarks || '',
+        isExceptionalPeriod: Boolean(fy?.isExceptionalPeriod),
+        exceptionJustification: fy?.exceptionJustification || '',
+        exceptionEvidenceRef: fy?.exceptionEvidenceRef || '',
+        exceptionApproved: false,
+        changeReason: '',
     });
+    const [deps, setDeps] = useState(null);
+    const [validationError, setValidationError] = useState('');
+
+    useEffect(() => {
+        let active = true;
+        if (fy?._id) {
+            getFinancialYearDependencies(fy._id)
+                .then((res) => {
+                    if (active) setDeps(res?.data || null);
+                })
+                .catch(() => {});
+        }
+        return () => { active = false; };
+    }, [fy?._id]);
+
+    const statutory = parseStatutoryIndianFY(formData.name);
+    const origName = fy?.name || '';
+    const origStart = fy?.startDate ? toYmd(fy.startDate) : '';
+    const origEnd = fy?.endDate ? toYmd(fy.endDate) : '';
+    const datesOrNameChanged = Boolean(
+        fy && (
+            formData.name.trim() !== origName
+            || formData.startDate !== origStart
+            || formData.endDate !== origEnd
+        )
+    );
+    const isStatutoryMatch = Boolean(
+        statutory
+        && formData.startDate === statutory.startDate
+        && formData.endDate === statutory.endDate
+    );
+
+    const handleNameChange = (val) => {
+        const next = { ...formData, name: val };
+        if (!fy) {
+            const parsed = parseStatutoryIndianFY(val);
+            if (parsed) {
+                next.startDate = parsed.startDate;
+                next.endDate = parsed.endDate;
+            }
+        }
+        setValidationError('');
+        setFormData(next);
+    };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        setValidationError('');
+
+        if (!statutory) {
+            setValidationError('Financial Year name must follow Indian statutory format "YYYY-YYYY" with consecutive years (e.g. 2026-2027).');
+            return;
+        }
+        if (!formData.startDate || !formData.endDate || formData.endDate <= formData.startDate) {
+            setValidationError('End Date must be strictly after Start Date.');
+            return;
+        }
+        if (!formData.isExceptionalPeriod && !isStatutoryMatch) {
+            setValidationError(
+                `Standard Indian FY "${formData.name.trim()}" must be ${statutory.startDate} to ${statutory.endDate}. `
+                + 'Enable Exceptional Financial Period only with superadmin legal justification and supporting evidence.'
+            );
+            return;
+        }
+        if (formData.isExceptionalPeriod) {
+            if (formData.exceptionJustification.trim().length < 15) {
+                setValidationError('Exceptional financial period requires a documented legal justification (minimum 15 characters).');
+                return;
+            }
+            if (formData.exceptionEvidenceRef.trim().length < 3) {
+                setValidationError('Exceptional financial period requires a supporting evidence/order reference.');
+                return;
+            }
+            if (!formData.exceptionApproved) {
+                setValidationError('Please confirm authorized exceptional period approval before saving.');
+                return;
+            }
+        }
+        if (datesOrNameChanged && formData.changeReason.trim().length < 5) {
+            setValidationError('Please enter a Change Reason (minimum 5 characters) for modifying Financial Year name or dates.');
+            return;
+        }
+
+        const payload = {
+            name: formData.name.trim(),
+            startDate: formData.startDate,
+            endDate: formData.endDate,
+            status: formData.status,
+            isCurrent: formData.isCurrent,
+            remarks: formData.remarks,
+            isExceptionalPeriod: formData.isExceptionalPeriod,
+            ...(formData.isExceptionalPeriod ? {
+                exceptionJustification: formData.exceptionJustification.trim(),
+                exceptionEvidenceRef: formData.exceptionEvidenceRef.trim(),
+                exceptionApproved: true,
+            } : {}),
+            ...(formData.changeReason.trim() ? { changeReason: formData.changeReason.trim() } : {}),
+        };
+
         try {
             if (fy) {
-                await updateFinancialYear(fy._id, formData);
+                await updateFinancialYear(fy._id, payload);
                 toast.success('Financial year updated');
             } else {
-                await createFinancialYear(formData);
+                await createFinancialYear(payload);
                 toast.success('Financial year created');
             }
             onSuccess();
         } catch (error) {
-            toast.error(error.response?.data?.message || 'Operation failed');
+            const msg = error.response?.data?.message || 'Operation failed';
+            setValidationError(msg);
+            toast.error(msg);
         }
     };
 
     return (
         <form onSubmit={handleSubmit} className="space-y-4">
+            {deps?.totalCount > 0 && (
+                <div className="p-3 text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800">
+                    Referenced by <strong>{deps.totalCount}</strong> existing record(s)
+                    {deps.hasActivePeriodLock ? ' (Active period lock present)' : ''}.
+                    Renaming or deleting is blocked; date edits require superadmin authorization and documented reason.
+                </div>
+            )}
+            {validationError && (
+                <div className="p-3 text-xs rounded-md bg-red-50 border border-red-200 text-red-700">
+                    {validationError}
+                </div>
+            )}
             <div className="grid grid-cols-1 gap-4">
                 <Input 
-                    label="Financial Year Name (e.g. 2025-2026)"
+                    label="Financial Year Name (e.g. 2026-2027)"
                     value={formData.name}
-                    onChange={(e) => setFormData({...formData, name: e.target.value})}
-                    placeholder="2025-2026"
+                    onChange={(e) => handleNameChange(e.target.value)}
+                    placeholder="2026-2027"
+                    disabled={Boolean(fy && deps?.totalCount > 0)}
                     required
                 />
                 <div className="grid grid-cols-2 gap-4">
                     <Input 
                         label="Start Date"
                         type="date"
-                        value={formData.startDate ? moment(formData.startDate).format('YYYY-MM-DD') : ''}
-                        onChange={(e) => setFormData({...formData, startDate: e.target.value})}
+                        value={formData.startDate}
+                        onChange={(e) => { setValidationError(''); setFormData({ ...formData, startDate: e.target.value }); }}
                         required
                     />
                     <Input 
                         label="End Date"
                         type="date"
-                        value={formData.endDate ? moment(formData.endDate).format('YYYY-MM-DD') : ''}
-                        onChange={(e) => setFormData({...formData, endDate: e.target.value})}
+                        value={formData.endDate}
+                        onChange={(e) => { setValidationError(''); setFormData({ ...formData, endDate: e.target.value }); }}
                         required
                     />
                 </div>
+                {statutory && !isStatutoryMatch && (
+                    <div className="text-xs text-amber-700">
+                        Indian statutory tax period for <strong>{formData.name.trim()}</strong> is{' '}
+                        <strong>{statutory.startDate}</strong> to <strong>{statutory.endDate}</strong>.
+                    </div>
+                )}
                 <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
                     <select 
                         className="w-full border border-gray-300 rounded-md p-2"
                         value={formData.status}
-                        onChange={(e) => setFormData({...formData, status: e.target.value})}
+                        onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                     >
                         <option value="Active">Active</option>
                         <option value="Closed">Closed</option>
@@ -257,8 +400,53 @@ const FinancialYearForm = ({ fy, onSuccess }) => {
                 <Input 
                     label="Remarks"
                     value={formData.remarks}
-                    onChange={(e) => setFormData({...formData, remarks: e.target.value})}
+                    onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
                 />
+                {datesOrNameChanged && (
+                    <Input
+                        label="Change Reason (Required for date/name changes)"
+                        value={formData.changeReason}
+                        onChange={(e) => setFormData({ ...formData, changeReason: e.target.value })}
+                        placeholder="State reason for Financial Year modification"
+                        required
+                    />
+                )}
+                <div className="border-t pt-3 space-y-2">
+                    <label className="flex items-center gap-2 text-xs font-medium text-gray-700">
+                        <input
+                            type="checkbox"
+                            checked={formData.isExceptionalPeriod}
+                            onChange={(e) => setFormData({ ...formData, isExceptionalPeriod: e.target.checked })}
+                        />
+                        Exceptional Accounting Period (Superadmin + legal justification required; statutory tax period stays 01-04 to 31-03)
+                    </label>
+                    {formData.isExceptionalPeriod && (
+                        <div className="space-y-2 pl-4 border-l-2 border-amber-300">
+                            <Input
+                                label="Legal Justification (min 15 chars)"
+                                value={formData.exceptionJustification}
+                                onChange={(e) => setFormData({ ...formData, exceptionJustification: e.target.value })}
+                                placeholder="e.g. Companies Act Sec 2(41) first financial period"
+                                required
+                            />
+                            <Input
+                                label="Supporting Evidence Reference"
+                                value={formData.exceptionEvidenceRef}
+                                onChange={(e) => setFormData({ ...formData, exceptionEvidenceRef: e.target.value })}
+                                placeholder="e.g. Board Resolution / ROC Order Ref"
+                                required
+                            />
+                            <label className="flex items-center gap-2 text-xs text-gray-700">
+                                <input
+                                    type="checkbox"
+                                    checked={formData.exceptionApproved}
+                                    onChange={(e) => setFormData({ ...formData, exceptionApproved: e.target.checked })}
+                                />
+                                Confirm authorized superadmin approval for exceptional accounting period
+                            </label>
+                        </div>
+                    )}
+                </div>
             </div>
             <div className="flex justify-end gap-2 mt-6">
                 <Button type="submit" variant="primary">

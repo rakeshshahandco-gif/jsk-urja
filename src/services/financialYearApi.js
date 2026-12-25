@@ -10,6 +10,11 @@ export const getFinancialYearById = async (id) => {
     return response.data;
 };
 
+export const getFinancialYearDependencies = async (id) => {
+    const response = await api.get(`/financial-years/${id}/dependencies`);
+    return response.data;
+};
+
 export const createFinancialYear = async (data) => {
     const response = await api.post('/financial-years', data);
     return response.data;
