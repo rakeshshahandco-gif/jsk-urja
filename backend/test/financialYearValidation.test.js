@@ -789,4 +789,319 @@ describe('Universal Financial Year Validation & Protection (Isolated Localhost)'
             assert.equal(curNoHeader.body.data.name, '2026-2027');
         });
     });
+
+    describe('7. Universal boundary-tightening validation & historical anomaly separation', () => {
+        it('allows end-date-only correction when only pre-existing < startDate anomalies exist, preserves them unchanged, and reports them separately', async () => {
+            const fy = await FinancialYear.create({
+                name: '2026-2027',
+                startDate: new Date('2026-04-01T00:00:00.000Z'),
+                endDate: new Date('2027-10-22T00:00:00.000Z'),
+                companyId: companyA,
+                status: 'Active',
+                isCurrent: true,
+            });
+
+            const db = mongoose.connection.db;
+            const piId = oid();
+            const psId = oid();
+            const okSalesId = oid();
+            // Pre-existing historical anomalies already before 2026-04-01
+            await db.collection('purchaseinvoices').insertOne({
+                _id: piId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceNumber: 'PI-HIST-0001',
+                invoiceDate: new Date('2026-03-30T00:00:00.000Z'),
+                grandTotal: 20582,
+            });
+            await db.collection('productionsheets').insertOne({
+                _id: psId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                psNumber: 'PS-HIST-00013',
+                orderDate: new Date('2026-03-22T18:01:14.721Z'),
+            });
+            // Normal in-range record
+            await db.collection('salesinvoices').insertOne({
+                _id: okSalesId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceDate: new Date('2026-09-15T00:00:00.000Z'),
+            });
+
+            // Dependency endpoint reports pre-existing anomalies separately (accounting vs operational)
+            const depsRes = await callController(fyCtrl.getFYDependencies, {
+                companyId: companyA,
+                user: superadminUser,
+                params: { id: String(fy._id) },
+            });
+            assert.equal(depsRes.statusCode, 200);
+            assert.equal(depsRes.body.data.preExistingOutOfRange, 2);
+            assert.equal(depsRes.body.data.preExistingOutOfRangeCollections.purchaseinvoices.exceptionType, 'accounting');
+            assert.equal(depsRes.body.data.preExistingOutOfRangeCollections.productionsheets.exceptionType, 'operational');
+            assert.equal(depsRes.body.data.orphanedByProposedRange, 0);
+
+            // End-date-only correction (2027-10-22 -> 2027-03-31) succeeds atomically
+            const fixRes = await callController(fyCtrl.updateFY, {
+                companyId: companyA,
+                user: superadminUser,
+                params: { id: String(fy._id) },
+                body: {
+                    endDate: '2027-03-31',
+                    expectedVersion: 0,
+                    expectedName: '2026-2027',
+                    expectedStartDate: '2026-04-01',
+                    expectedEndDate: '2027-10-22',
+                    allowPostTransactionEdit: true,
+                    changeReason: 'Statutory FY end-date correction with pre-existing start anomalies preserved',
+                },
+            });
+            assert.equal(fixRes.statusCode, 200);
+            assert.equal(formatUtcYmd(fixRes.body.data.endDate), '2027-03-31');
+            assert.equal(fixRes.body.data.__v, 1);
+
+            // Verify both historical anomalies remain 100% untouched
+            const piAfter = await db.collection('purchaseinvoices').findOne({ _id: piId });
+            const psAfter = await db.collection('productionsheets').findOne({ _id: psId });
+            assert.equal(piAfter.financialYear, '2026-2027');
+            assert.equal(formatUtcYmd(piAfter.invoiceDate), '2026-03-30');
+            assert.equal(piAfter.grandTotal, 20582);
+            assert.equal(psAfter.financialYear, '2026-2027');
+            assert.equal(formatUtcYmd(psAfter.orderDate), '2026-03-22');
+        });
+
+        it('blocks end-date-only correction when any record falls in the newly excluded (newEnd, oldEnd] slice', async () => {
+            const fy = await FinancialYear.create({
+                name: '2026-2027',
+                startDate: new Date('2026-04-01T00:00:00.000Z'),
+                endDate: new Date('2027-10-22T00:00:00.000Z'),
+                companyId: companyA,
+                status: 'Active',
+                isCurrent: true,
+            });
+            const db = mongoose.connection.db;
+            await db.collection('salesinvoices').insertOne({
+                _id: oid(),
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceDate: new Date('2027-05-10T00:00:00.000Z'),
+            });
+
+            await expectError(
+                callController(fyCtrl.updateFY, {
+                    companyId: companyA,
+                    user: superadminUser,
+                    params: { id: String(fy._id) },
+                    body: {
+                        endDate: '2027-03-31',
+                        expectedVersion: 0,
+                        allowPostTransactionEdit: true,
+                        changeReason: 'Should block because 2027-05-10 is newly excluded',
+                    },
+                }),
+                400,
+                /1 existing dated record\(s\) would fall outside the new period \(salesinvoices\)/,
+            );
+            assert.equal(formatUtcYmd((await FinancialYear.findById(fy._id)).endDate), '2027-10-22');
+        });
+
+        it('handles start-date-only tightening: blocks newly excluded [oldStart, newStart) records while ignoring pre-existing > endDate anomalies', async () => {
+            const fy = await FinancialYear.create({
+                name: '2026-2027',
+                startDate: new Date('2026-01-15T00:00:00.000Z'),
+                endDate: new Date('2027-03-31T00:00:00.000Z'),
+                companyId: companyA,
+                status: 'Active',
+                isCurrent: false,
+            });
+            const db = mongoose.connection.db;
+            // Pre-existing anomaly already after 2027-03-31
+            const lateAnomalyId = oid();
+            await db.collection('purchaseinvoices').insertOne({
+                _id: lateAnomalyId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceDate: new Date('2027-06-05T00:00:00.000Z'),
+            });
+            // Genuinely newly excluded record inside [2026-01-15, 2026-04-01)
+            const febId = oid();
+            await db.collection('vouchers').insertOne({
+                _id: febId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                date: new Date('2026-02-20T00:00:00.000Z'),
+            });
+
+            // Must BLOCK due to the Feb 2026 voucher (and NOT count the pre-existing June 2027 PI)
+            await expectError(
+                callController(fyCtrl.updateFY, {
+                    companyId: companyA,
+                    user: superadminUser,
+                    params: { id: String(fy._id) },
+                    body: {
+                        startDate: '2026-04-01',
+                        allowPostTransactionEdit: true,
+                        changeReason: 'Tighten start date to statutory Apr 1',
+                    },
+                }),
+                400,
+                /1 existing dated record\(s\) would fall outside the new period \(vouchers\)/,
+            );
+
+            // Once no record exists in [2026-01-15, 2026-04-01), start-date-only fix succeeds even with pre-existing late anomaly
+            await db.collection('vouchers').deleteOne({ _id: febId });
+            const res = await callController(fyCtrl.updateFY, {
+                companyId: companyA,
+                user: superadminUser,
+                params: { id: String(fy._id) },
+                body: {
+                    startDate: '2026-04-01',
+                    expectedVersion: 0,
+                    allowPostTransactionEdit: true,
+                    changeReason: 'Tighten start date to statutory Apr 1',
+                },
+            });
+            assert.equal(res.statusCode, 200);
+            assert.equal(formatUtcYmd(res.body.data.startDate), '2026-04-01');
+            // Pre-existing late anomaly remains untouched
+            const lateAfter = await db.collection('purchaseinvoices').findOne({ _id: lateAnomalyId });
+            assert.equal(formatUtcYmd(lateAfter.invoiceDate), '2027-06-05');
+        });
+
+        it('handles both boundaries changing simultaneously (both tightening, shifting, and widening)', async () => {
+            const fy = await FinancialYear.create({
+                name: '2026-2027',
+                startDate: new Date('2026-01-15T00:00:00.000Z'),
+                endDate: new Date('2027-10-22T00:00:00.000Z'),
+                companyId: companyA,
+                status: 'Active',
+                isCurrent: false,
+            });
+            const db = mongoose.connection.db;
+            // Pre-existing anomaly before 2026-01-15 (must not block)
+            await db.collection('productionsheets').insertOne({
+                _id: oid(),
+                companyId: companyA,
+                financialYear: '2026-2027',
+                orderDate: new Date('2025-12-20T00:00:00.000Z'),
+            });
+            // One record in newly excluded start slice, one in newly excluded end slice
+            const earlyId = oid();
+            const lateId = oid();
+            await db.collection('salesinvoices').insertOne({
+                _id: earlyId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceDate: new Date('2026-02-10T00:00:00.000Z'),
+            });
+            await db.collection('purchaseinvoices').insertOne({
+                _id: lateId,
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceDate: new Date('2027-08-01T00:00:00.000Z'),
+            });
+
+            // Tightening both boundaries blocks with exact count 2 (salesinvoices + purchaseinvoices, NOT productionsheets)
+            await expectError(
+                callController(fyCtrl.updateFY, {
+                    companyId: companyA,
+                    user: superadminUser,
+                    params: { id: String(fy._id) },
+                    body: {
+                        startDate: '2026-04-01',
+                        endDate: '2027-03-31',
+                        allowPostTransactionEdit: true,
+                        changeReason: 'Tighten both boundaries to statutory FY',
+                    },
+                }),
+                400,
+                /2 existing dated record\(s\) would fall outside the new period/,
+            );
+
+            // Removing the two newly excluded records allows tightening both boundaries while preserving 2025-12-20 anomaly
+            await db.collection('salesinvoices').deleteOne({ _id: earlyId });
+            await db.collection('purchaseinvoices').deleteOne({ _id: lateId });
+            const tightenRes = await callController(fyCtrl.updateFY, {
+                companyId: companyA,
+                user: superadminUser,
+                params: { id: String(fy._id) },
+                body: {
+                    startDate: '2026-04-01',
+                    endDate: '2027-03-31',
+                    expectedVersion: 0,
+                    allowPostTransactionEdit: true,
+                    changeReason: 'Tighten both boundaries to statutory FY',
+                },
+            });
+            assert.equal(tightenRes.statusCode, 200);
+            assert.equal(formatUtcYmd(tightenRes.body.data.startDate), '2026-04-01');
+            assert.equal(formatUtcYmd(tightenRes.body.data.endDate), '2027-03-31');
+
+            // Pure widening (exceptional period expansion) never false-positives on pre-existing anomalies
+            const widenRes = await callController(fyCtrl.updateFY, {
+                companyId: companyA,
+                user: superadminUser,
+                params: { id: String(fy._id) },
+                body: {
+                    startDate: '2026-02-01',
+                    endDate: '2027-06-30',
+                    isExceptionalPeriod: true,
+                    exceptionJustification: 'Companies Act Sec 2(41) approved exceptional period widening test',
+                    exceptionEvidenceRef: 'ROC-WIDEN-2026-01',
+                    exceptionApproved: true,
+                    expectedVersion: 1,
+                    allowPostTransactionEdit: true,
+                    changeReason: 'Approved exceptional period widening',
+                },
+            });
+            assert.equal(widenRes.statusCode, 200);
+            assert.equal(formatUtcYmd(widenRes.body.data.startDate), '2026-02-01');
+            assert.equal(formatUtcYmd(widenRes.body.data.endDate), '2027-06-30');
+        });
+
+        it('enforces ACID concurrency & optimistic version lock during simultaneous boundary corrections', async () => {
+            const fy = await FinancialYear.create({
+                name: '2026-2027',
+                startDate: new Date('2026-04-01T00:00:00.000Z'),
+                endDate: new Date('2027-10-22T00:00:00.000Z'),
+                companyId: companyA,
+                status: 'Active',
+                isCurrent: true,
+            });
+            const db = mongoose.connection.db;
+            await db.collection('purchaseinvoices').insertOne({
+                _id: oid(),
+                companyId: companyA,
+                financialYear: '2026-2027',
+                invoiceDate: new Date('2026-03-30T00:00:00.000Z'),
+            });
+
+            const body = {
+                endDate: '2027-03-31',
+                expectedVersion: 0,
+                expectedName: '2026-2027',
+                expectedStartDate: '2026-04-01',
+                expectedEndDate: '2027-10-22',
+                allowPostTransactionEdit: true,
+                changeReason: 'Concurrent statutory FY end-date correction race test',
+            };
+            const [r1, r2] = await Promise.allSettled([
+                callController(fyCtrl.updateFY, { companyId: companyA, user: superadminUser, params: { id: String(fy._id) }, body }),
+                callController(fyCtrl.updateFY, { companyId: companyA, user: superadminUser, params: { id: String(fy._id) }, body }),
+            ]);
+            const fulfilled = [r1, r2].filter((r) => r.status === 'fulfilled');
+            const rejected = [r1, r2].filter((r) => r.status === 'rejected');
+            assert.equal(fulfilled.length, 1, 'Exactly one concurrent correction must succeed');
+            assert.equal(rejected.length, 1, 'Second concurrent correction must fail with optimistic lock conflict');
+            assert.equal(rejected[0].reason.statusCode, 409);
+            assert.match(String(rejected[0].reason.message), /Optimistic concurrency mismatch/i);
+
+            const afterFy = await FinancialYear.findById(fy._id);
+            assert.equal(afterFy.__v, 1);
+            assert.equal(formatUtcYmd(afterFy.endDate), '2027-03-31');
+
+            const auditLogs = await AccountingAuditLog.find({ resourceType: 'FinancialYear', resourceId: fy._id, action: 'UPDATE' }).lean();
+            assert.equal(auditLogs.length, 1, 'Exactly one UPDATE audit log must be recorded');
+        });
+    });
 });

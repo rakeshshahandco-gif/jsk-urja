@@ -263,13 +263,28 @@ function buildDependencyTargets() {
     return [...byCollection.values()];
 }
 
+const ACCOUNTING_EXCEPTION_CATEGORIES = new Set([
+    'accounting',
+    'sales',
+    'purchase',
+    'sales_purchase',
+    'gst',
+    'tds',
+]);
+
+function toUtcDayEnd(raw) {
+    const p = raw ? parseUtcDateOnly(raw) : null;
+    return p ? new Date(Date.UTC(p.year, p.month - 1, p.day, 23, 59, 59, 999)) : null;
+}
+
 /**
  * Scan ALL referencing collections across the database (unfiltered by tenant ALS
  * so shared FYs cannot be broken by one company while another company holds records).
  *
  * Returns total dependency count, per-collection breakdown, distinct referencing companyIds,
- * active period locks, and optional count of dated records that would fall outside
- * a proposed [proposedStartDate, proposedEndDate] window.
+ * active period locks, pre-existing out-of-range exceptions (reported separately and never mutated),
+ * and count of dated records that would be NEWLY excluded by tightening either boundary of
+ * [proposedStartDate, proposedEndDate] relative to the current FY dates.
  */
 export async function scanFinancialYearDependencies(
     fyDoc,
@@ -299,14 +314,19 @@ export async function scanFinancialYearDependencies(
     let totalCount = 0;
     let orphanedByProposedRange = 0;
     const orphanedCollections = {};
+    let preExistingOutOfRange = 0;
+    const preExistingOutOfRangeCollections = {};
 
+    const curStart = fyDoc.startDate ? parseUtcDateOnly(fyDoc.startDate)?.date : null;
+    const curEnd = toUtcDayEnd(fyDoc.endDate);
     const rangeStart = proposedStartDate ? parseUtcDateOnly(proposedStartDate)?.date : null;
-    const rangeEnd = proposedEndDate
-        ? (() => {
-            const p = parseUtcDateOnly(proposedEndDate);
-            return p ? new Date(Date.UTC(p.year, p.month - 1, p.day, 23, 59, 59, 999)) : null;
-        })()
-        : null;
+    const rangeEnd = toUtcDayEnd(proposedEndDate);
+
+    // Determine which boundaries are actually tightening relative to current FY dates.
+    // Records that were ALREADY outside [curStart, curEnd] before the edit are reported
+    // separately in preExistingOutOfRange and must not block an unrelated boundary fix.
+    const startTightened = Boolean(rangeStart && (!curStart || rangeStart > curStart));
+    const endTightened = Boolean(rangeEnd && (!curEnd || rangeEnd < curEnd));
 
     await companyScopeAls.run({}, async () => {
         for (const target of targets) {
@@ -340,24 +360,74 @@ export async function scanFinancialYearDependencies(
                 if (cid) referencingCompanyIds.add(String(cid));
             }
 
-            if (rangeStart && rangeEnd && target.dateFields.length > 0) {
+            if (target.dateFields.length > 0) {
                 const dateField = target.dateFields[0];
-                const outOfRangeQuery = {
-                    $and: [
-                        filter,
-                        { [dateField]: { $type: 'date' } },
-                        {
-                            $or: [
-                                { [dateField]: { $lt: rangeStart } },
-                                { [dateField]: { $gt: rangeEnd } },
-                            ],
-                        },
-                    ],
-                };
-                const outCount = await col.countDocuments(outOfRangeQuery, sessOpt);
-                if (outCount > 0) {
-                    orphanedByProposedRange += outCount;
-                    orphanedCollections[target.collection] = outCount;
+
+                // 1. Report pre-existing records already outside current [curStart, curEnd]
+                // as separate accounting/operational exceptions without mutating or blocking.
+                if (curStart && curEnd) {
+                    const preExistingQuery = {
+                        $and: [
+                            filter,
+                            { [dateField]: { $type: 'date' } },
+                            {
+                                $or: [
+                                    { [dateField]: { $lt: curStart } },
+                                    { [dateField]: { $gt: curEnd } },
+                                ],
+                            },
+                        ],
+                    };
+                    const preCount = await col.countDocuments(preExistingQuery, sessOpt);
+                    if (preCount > 0) {
+                        preExistingOutOfRange += preCount;
+                        preExistingOutOfRangeCollections[target.collection] = {
+                            count: preCount,
+                            category: target.category,
+                            exceptionType: ACCOUNTING_EXCEPTION_CATEGORIES.has(target.category)
+                                ? 'accounting'
+                                : 'operational',
+                            dateField,
+                        };
+                    }
+                }
+
+                // 2. Block ONLY records that are NEWLY excluded by a tightened boundary.
+                if (rangeStart && rangeEnd && (startTightened || endTightened)) {
+                    const newlyExcludedClauses = [];
+                    if (startTightened) {
+                        if (curStart && curEnd) {
+                            newlyExcludedClauses.push({
+                                [dateField]: { $gte: curStart, $lt: rangeStart, $lte: curEnd },
+                            });
+                        } else {
+                            newlyExcludedClauses.push({ [dateField]: { $lt: rangeStart } });
+                        }
+                    }
+                    if (endTightened) {
+                        if (curStart && curEnd) {
+                            newlyExcludedClauses.push({
+                                [dateField]: { $gt: rangeEnd, $lte: curEnd, $gte: curStart },
+                            });
+                        } else {
+                            newlyExcludedClauses.push({ [dateField]: { $gt: rangeEnd } });
+                        }
+                    }
+
+                    const newlyExcludedQuery = {
+                        $and: [
+                            filter,
+                            { [dateField]: { $type: 'date' } },
+                            newlyExcludedClauses.length === 1
+                                ? newlyExcludedClauses[0]
+                                : { $or: newlyExcludedClauses },
+                        ],
+                    };
+                    const outCount = await col.countDocuments(newlyExcludedQuery, sessOpt);
+                    if (outCount > 0) {
+                        orphanedByProposedRange += outCount;
+                        orphanedCollections[target.collection] = outCount;
+                    }
                 }
             }
         }
@@ -382,6 +452,8 @@ export async function scanFinancialYearDependencies(
         activeLockCount: activeLocks.length,
         orphanedByProposedRange,
         orphanedCollections,
+        preExistingOutOfRange,
+        preExistingOutOfRangeCollections,
     };
 }
 
