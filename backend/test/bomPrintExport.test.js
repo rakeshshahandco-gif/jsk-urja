@@ -22,7 +22,8 @@ import {
     stripBomCosting,
     preserveExistingBomCosting,
 } from '../src/utils/bomCostingAccess.util.js';
-import { resolveBomPdfExecutablePath } from '../src/utils/bomPdfLaunch.util.js';
+import { resolveBomPdfExecutablePath, describeBomPdfFailure, getBomPdfLaunchOptions } from '../src/utils/bomPdfLaunch.util.js';
+import { createRequire } from 'node:module';
 
 const company = {
     companyName: 'JSK INNOVATIVE TECH. PVT. LTD.',
@@ -273,5 +274,55 @@ describe('BOM PDF Chrome resolver', () => {
     it('finds a usable Chrome/Edge executable on this machine', () => {
         const exe = resolveBomPdfExecutablePath();
         assert.ok(exe, 'expected a Chrome executable path');
+    });
+
+    it('launch options keep sandbox flags and avoid /dev/shm exhaustion', () => {
+        const { args } = getBomPdfLaunchOptions();
+        for (const flag of ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']) assert.ok(args.includes(flag), flag);
+    });
+
+    it('maps internal failures to safe messages without internal detail', () => {
+        const cases = [
+            ['Could not find Chrome (ver. 144.0.7559.96). This can occur if ... cache path is incorrectly configured (which is: /opt/render/.cache/puppeteer).', 503, /not installed on the server/],
+            ['Failed to launch the browser process! /opt/x/chrome: error while loading shared libraries: libnss3.so', 503, /could not start/],
+            ['Protocol error (Page.printToPDF): Target closed', 503, /stopped unexpectedly/],
+            ['Waiting failed: 20000ms exceeded', 504, /took too long/],
+            ['Production BOM output blocked: financial data detected in document', 500, /confidentiality check/],
+            ['BOM PDF layout check failed (overflow=1, rows=27/28)', 500, /layout validation failed/],
+            ['something unexpected at /srv/app/x.js:12', 500, /Unable to generate the BOM PDF/],
+        ];
+        for (const [msg, status, re] of cases) {
+            const out = describeBomPdfFailure(new Error(msg));
+            assert.equal(out.status, status, msg);
+            assert.match(out.message, re);
+            assert.doesNotMatch(out.message, /\/opt\/|\/srv\/|libnss|ver\. \d|overflow=|rows=/);
+        }
+    });
+});
+
+describe('Render Chrome provisioning config (/.puppeteerrc.cjs)', () => {
+    const require = createRequire(import.meta.url);
+    const rcPath = require.resolve('../../.puppeteerrc.cjs');
+    const load = (env) => {
+        const saved = { RENDER: process.env.RENDER, RENDER_SERVICE_ID: process.env.RENDER_SERVICE_ID };
+        delete process.env.RENDER; delete process.env.RENDER_SERVICE_ID;
+        Object.assign(process.env, env);
+        delete require.cache[rcPath];
+        try { return require(rcPath); } finally {
+            for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+            delete require.cache[rcPath];
+        }
+    };
+
+    it('is a no-op off Render (localhost keeps Puppeteer defaults)', () => {
+        assert.deepEqual(load({}), {});
+    });
+
+    it('on Render caches Chrome inside the project and skips the unused headless shell', () => {
+        const cfg = load({ RENDER: 'true' });
+        assert.match(cfg.cacheDirectory.replace(/\\/g, '/'), /\/\.cache\/puppeteer$/);
+        assert.ok(cfg.cacheDirectory.startsWith(rcPath.replace(/[\\/]\.puppeteerrc\.cjs$/, '')), 'cache must live inside the project');
+        assert.equal(cfg['chrome-headless-shell'].skipDownload, true);
+        assert.equal(cfg.chrome, undefined, 'full Chrome must still be downloaded');
     });
 });

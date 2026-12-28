@@ -44,14 +44,17 @@ import {
 const s = {
     page: { background: '#f1f5f9', minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif" },
     // Header
-    header: { position: 'sticky', top: 0, zIndex: 20, background: '#fff', borderBottom: '1px solid #e2e8f0', padding: '14px 28px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' },
-    headerLeft: { display: 'flex', alignItems: 'center', gap: 14 },
-    backBtn: { background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '8px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#64748b' },
-    pageTitle: { fontSize: 20, fontWeight: 700, color: '#1e293b', margin: 0 },
-    pageSubtitle: { fontSize: 11, color: '#94a3b8', fontFamily: 'monospace', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 },
-    headerBtns: { display: 'flex', gap: 10 },
-    cancelBtn: { padding: '9px 20px', background: '#f1f5f9', border: '1.5px solid #e2e8f0', borderRadius: 9, fontSize: 14, fontWeight: 600, color: '#64748b', cursor: 'pointer' },
-    saveBtn: { padding: '9px 22px', background: 'linear-gradient(135deg, #2563eb, #1d4ed8)', border: 'none', borderRadius: 9, fontSize: 14, fontWeight: 700, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 2px 8px rgba(37,99,235,0.35)' },
+    header: { position: 'sticky', top: 0, zIndex: 20, background: '#fff', borderBottom: '1px solid #e2e8f0', padding: '10px 24px', display: 'flex', flexDirection: 'column', gap: 8, boxShadow: '0 1px 4px rgba(0,0,0,0.06)' },
+    headerRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+    headerLeft: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 280px' },
+    backBtn: { background: '#f1f5f9', border: 'none', borderRadius: 8, width: 36, height: 36, padding: 0, flexShrink: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' },
+    pageTitle: { fontSize: 18, fontWeight: 700, color: '#1e293b', margin: 0, lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+    pageSubtitle: { fontSize: 10.5, color: '#94a3b8', fontFamily: 'monospace', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 },
+    headerBtns: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' },
+    cancelBtn: { height: 38, boxSizing: 'border-box', padding: '0 16px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13.5, fontWeight: 600, color: '#64748b', cursor: 'pointer' },
+    saveBtn: { height: 38, boxSizing: 'border-box', padding: '0 18px', background: 'linear-gradient(135deg, #2563eb, #1d4ed8)', border: 'none', borderRadius: 8, fontSize: 13.5, fontWeight: 700, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, boxShadow: '0 2px 6px rgba(37,99,235,0.3)' },
+    toolGroup: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    toolCtl: { height: 38, boxSizing: 'border-box', padding: '0 12px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, fontWeight: 600, color: '#334155', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 },
     // Layout
     body: { padding: '24px 28px', maxWidth: 1200, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 },
     left: { display: 'flex', flexDirection: 'column', gap: 18 },
@@ -544,6 +547,19 @@ const BOMFormPage = () => {
         );
     };
 
+    const describeOutputError = async (error, label) => {
+        if (error?.code === 'ECONNABORTED') return `${label}: the server did not finish generating the document in time`;
+        const response = error?.response;
+        if (!response) return `${label}: server not reachable`;
+        let message = '';
+        try {
+            const data = response.data;
+            const body = data instanceof Blob ? JSON.parse(await data.text()) : data;
+            message = (body && typeof body === 'object' && body.message) || '';
+        } catch (e) { /* non-JSON error body */ }
+        return `${label} (HTTP ${response.status})${message ? `: ${message}` : ''}`;
+    };
+
     const fetchBomPdfBlob = async () => {
         const data = await downloadBOMPDF(id, includeCostOutput, activeBoard);
         if (data instanceof Blob && data.type === 'application/json') {
@@ -573,7 +589,7 @@ const BOMFormPage = () => {
             addToast('PDF downloaded successfully', 'success');
         } catch (error) {
             console.error('PDF generation error:', error);
-            addToast('PDF generation failed', 'error');
+            addToast(await describeOutputError(error, 'PDF generation failed'), 'error');
         } finally {
             setIsDownloading(false);
         }
@@ -603,7 +619,7 @@ const BOMFormPage = () => {
             setTimeout(() => { frame.remove(); window.URL.revokeObjectURL(url); }, 10 * 60 * 1000);
         } catch (error) {
             console.error('BOM print error:', error);
-            addToast('Print failed', 'error');
+            addToast(await describeOutputError(error, 'Print failed'), 'error');
         } finally {
             setIsPrinting(false);
         }
@@ -638,7 +654,7 @@ const BOMFormPage = () => {
             link.remove();
             addToast('BOM details exported successfully', 'success');
         } catch (error) {
-            addToast('Failed to export BOM', 'error');
+            addToast(await describeOutputError(error, 'Failed to export BOM'), 'error');
         }
     };
 
@@ -706,36 +722,33 @@ const BOMFormPage = () => {
 
                 @media screen {
                     .print-view { display: none !important; }
+                    .bom-toolbar .bom-toolbar-board > div > div:first-child { min-height: 38px; border-radius: 8px !important; }
                 }
             `}</style>
             {/* ── STICKY HEADER ── */}
-            <div style={s.header}>
-                <div style={s.headerLeft}>
-                    <button style={s.backBtn} onClick={() => navigate(PATHS.INVENTORY.BOM.ROOT)}>
-                        <ChevronLeft size={20} />
-                    </button>
-                    <div>
-                        <p style={s.pageTitle}>{isEdit ? `Edit BOM: ${form.bomNumber}` : 'Create New Bill of Material'}</p>
-                        <p style={s.pageSubtitle}>{isEdit ? `Modified ${new Date(form.updatedAt).toLocaleDateString('en-IN')}` : 'New Production Specification'}</p>
+            <div style={s.header} className="bom-toolbar">
+                <div style={s.headerRow}>
+                    <div style={s.headerLeft}>
+                        <button style={s.backBtn} title="Back to BOM list" onClick={() => navigate(PATHS.INVENTORY.BOM.ROOT)}>
+                            <ChevronLeft size={18} />
+                        </button>
+                        <div style={{ minWidth: 0 }}>
+                            <p style={s.pageTitle} title={isEdit ? `Edit BOM: ${form.bomNumber}` : undefined}>{isEdit ? `Edit BOM: ${form.bomNumber}` : 'Create New Bill of Material'}</p>
+                            <p style={s.pageSubtitle}>{isEdit ? `Modified ${new Date(form.updatedAt).toLocaleDateString('en-IN')}` : 'New Production Specification'}</p>
+                        </div>
+                    </div>
+                    <div style={s.headerBtns}>
+                        <button className="no-print" style={s.cancelBtn} onClick={() => { if (window.confirm('Discard changes and return to list?')) navigate(PATHS.INVENTORY.BOM.ROOT); }}>Cancel</button>
+                        <button className="no-print" style={s.saveBtn} onClick={onSubmit}>
+                            <Save size={15} /> Save BOM
+                        </button>
                     </div>
                 </div>
-                <div style={s.headerBtns}>
-                    <button className="no-print" style={s.cancelBtn} onClick={() => { if (window.confirm('Discard changes and return to list?')) navigate(PATHS.INVENTORY.BOM.ROOT); }}>Cancel</button>
-                    {isEdit && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, alignItems: 'center' }}>
-                            <select
-                                className="no-print"
-                                value={includeCostOutput ? 'with' : 'without'}
-                                onChange={(e) => setShowCostInPrint(e.target.value === 'with')}
-                                disabled={!canViewCosting}
-                                title="BOM output format"
-                                style={{ ...s.cancelBtn, background: '#fff', padding: '9px 10px', minWidth: 188 }}
-                            >
-                                {canViewCosting ? <option value="with">With Amount — Costing BOM</option> : null}
-                                <option value="without">Without Amount — Production BOM</option>
-                            </select>
+                {isEdit && (
+                    <div className="no-print" style={s.headerRow}>
+                        <div style={s.toolGroup}>
                             {boardOptions.length > 0 && (
-                                <div className="no-print" title="Select Board / Section" style={{ minWidth: 220 }}>
+                                <div className="bom-toolbar-board" title="Select Board / Section" style={{ width: 240 }}>
                                     <SearchableSelect
                                         options={boardOptions}
                                         value={activeBoard}
@@ -745,23 +758,30 @@ const BOMFormPage = () => {
                                     />
                                 </div>
                             )}
-                            <button className="no-print" onClick={handleDownloadPDF} disabled={isDownloading} title="Download BOM PDF"
-                                style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '9px 12px' }}>
-                                <FileText size={16} /> PDF
+                            <select
+                                value={includeCostOutput ? 'with' : 'without'}
+                                onChange={(e) => setShowCostInPrint(e.target.value === 'with')}
+                                disabled={!canViewCosting}
+                                title="BOM output format"
+                                style={{ ...s.toolCtl, width: 262, padding: '0 8px' }}
+                            >
+                                {canViewCosting ? <option value="with">With Amount — Costing BOM</option> : null}
+                                <option value="without">Without Amount — Production BOM</option>
+                            </select>
+                        </div>
+                        <div style={s.toolGroup}>
+                            <button onClick={handleDownloadPDF} disabled={isDownloading} title="Download BOM PDF" style={s.toolCtl}>
+                                <FileText size={15} /> {isDownloading ? 'PDF…' : 'PDF'}
                             </button>
-                            <button className="no-print" onClick={handlePrintRequest} disabled={isPrinting} title="Print BOM"
-                                style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '9px 12px' }}>
-                                <Printer size={16} /> Print
+                            <button onClick={handlePrintRequest} disabled={isPrinting} title="Print BOM (Ctrl+P)" style={s.toolCtl}>
+                                <Printer size={15} /> {isPrinting ? 'Preparing…' : 'Print'}
                             </button>
-                            <button className="no-print" onClick={handleExport} style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff' }}>
-                                <FileDown size={16} /> Excel
+                            <button onClick={handleExport} title="Export BOM to Excel" style={s.toolCtl}>
+                                <FileDown size={15} /> Excel
                             </button>
                         </div>
-                    )}
-                    <button className="no-print" style={s.saveBtn} onClick={onSubmit}>
-                        <Save size={16} /> Save BOM
-                    </button>
-                </div>
+                    </div>
+                )}
             </div>
 
             <div style={s.body} onPointerDownCapture={markFormBaseline} onFocusCapture={markFormBaseline} onKeyDownCapture={markFormBaseline}>
@@ -1209,22 +1229,22 @@ function NavigationGuides() {
     };
 
     const guideStyle = {
-        position: 'fixed', zIndex: 999999, padding: '10px',
-        background: 'rgba(255, 255, 255, 0.4)', borderRadius: '50%',
-        border: '1px solid rgba(0,0,0,0.1)', cursor: 'pointer',
+        position: 'fixed', zIndex: 15, padding: 0,
+        background: 'rgba(255, 255, 255, 0.85)', borderRadius: '50%',
+        border: '1px solid rgba(0,0,0,0.12)', cursor: 'pointer',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        boxShadow: '0 4px 12px rgba(0,0,0,0.1)', backdropFilter: 'blur(4px)',
-        transition: 'all 0.2s', width: '40px', height: '40px', color: '#2563eb',
-        fontSize: '24px', fontWeight: 'bold'
+        boxShadow: '0 2px 8px rgba(0,0,0,0.12)', backdropFilter: 'blur(4px)',
+        transition: 'all 0.2s', width: '32px', height: '32px', color: '#2563eb',
+        fontSize: '17px', fontWeight: 'bold'
     };
 
     return (
-        <>
-            <button onClick={() => scroll('up')} style={{ ...guideStyle, top: '80px', left: '50%', transform: 'translateX(-50%)' }} title="Scroll Up">↑</button>
-            <button onClick={() => scroll('down')} style={{ ...guideStyle, bottom: '20px', left: '50%', transform: 'translateX(-50%)' }} title="Scroll Down">↓</button>
-            <button onClick={() => scroll('left')} style={{ ...guideStyle, top: '50%', left: '260px', transform: 'translateY(-50%)' }} title="Scroll Left">←</button>
-            <button onClick={() => scroll('right')} style={{ ...guideStyle, top: '50%', right: '20px', transform: 'translateY(-50%)' }} title="Scroll Right">→</button>
-        </>
+        <div className="no-print">
+            <button onClick={() => scroll('up')} style={{ ...guideStyle, bottom: '88px', right: '52px' }} title="Scroll Up">↑</button>
+            <button onClick={() => scroll('down')} style={{ ...guideStyle, bottom: '16px', right: '52px' }} title="Scroll Down">↓</button>
+            <button onClick={() => scroll('left')} style={{ ...guideStyle, bottom: '52px', right: '88px' }} title="Scroll Left">←</button>
+            <button onClick={() => scroll('right')} style={{ ...guideStyle, bottom: '52px', right: '16px' }} title="Scroll Right">→</button>
+        </div>
     );
 }
 

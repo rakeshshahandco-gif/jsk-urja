@@ -8,6 +8,7 @@
         "start": "node src/index.js",
         "start:ipv4": "node --dns-result-order=ipv4first src/index.js",
         "build": "echo 'No build needed'",
+        "postinstall": "node scripts/ensureRenderChrome.mjs",
         "dev": "node scripts/fixUtf16Encoding.mjs && node ../scripts/dev-preflight.cjs --ports 5000 && nodemon src/index.js",
         "dev:ipv4": "node scripts/fixUtf16Encoding.mjs && node ../scripts/dev-preflight.cjs --ports 5000 && nodemon --exec \"node --dns-result-order=ipv4first\" src/index.js",
         "preflight": "node ../scripts/dev-preflight.cjs --ports 5000",

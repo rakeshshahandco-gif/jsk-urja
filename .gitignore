@@ -11,3 +11,6 @@ backend/backups/*
 !backend/backups/.gitkeep
 
 backend/.data-extractor-social-sessions/
+
+# Puppeteer Chrome downloaded on Render (see .puppeteerrc.cjs)
+/.cache/

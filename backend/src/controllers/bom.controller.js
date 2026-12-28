@@ -6,6 +6,8 @@ import { Item } from '../models/item.model.js';
 import pick from '../utils/pick.js';
 import ExcelJS from 'exceljs';
 import PDFService from '../services/pdf.service.js';
+import logger from '../utils/logger.js';
+import { describeBomPdfFailure } from '../utils/bomPdfLaunch.util.js';
 import { CompanyProfile } from '../models/companyProfile.model.js';
 import {
     normalizeBomSectionsForRead,
@@ -154,7 +156,14 @@ export const downloadBOMPDF = asyncHandler(async (req, res) => {
     const selection = resolveBomBoardSelection(normalizedBom, req.query.board);
     const scopedBom = filterBomForBoard(normalizedBom, selection);
     const printableBom = includeCost ? scopedBom : stripBomCosting(scopedBom);
-    const pdfBuffer = await PDFService.generateBOMPDF(printableBom, company, includeCost, selection);
+    let pdfBuffer;
+    try {
+        pdfBuffer = await PDFService.generateBOMPDF(printableBom, company, includeCost, selection);
+    } catch (error) {
+        const failure = describeBomPdfFailure(error);
+        logger.error(`[BOM PDF] ${bom.bomNumber} board=${req.query.board || 'all'} failed: ${error?.message || error}`);
+        return res.status(failure.status).send({ code: failure.status, message: failure.message });
+    }
 
     const fileName = bomOutputFileName(bom.bomNumber, selection, includeCost, 'pdf');
     res.setHeader('Content-Type', 'application/pdf');
