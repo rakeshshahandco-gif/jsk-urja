@@ -1,16 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Save, Plus, Trash2, Calculator, ChevronLeft, Settings, FileText, Activity, AlertCircle, Printer, FileDown } from 'lucide-react';
-import { getBOM, createBOM, updateBOM, exportBOM, downloadBOMPDF } from '@/services/bomApi';
+import { getBOMWithAccess, createBOM, updateBOM, exportBOM, downloadBOMPDF } from '@/services/bomApi';
 import { getItems } from '@/services/itemApi';
 import { getCompanyProfile } from '@/services/settingsApi';
 import { PATHS } from '@/routes/paths';
 import { useToast } from '@/components/ui/Toast';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { useCompany } from '@/contexts/CompanyContext';
-import { useAuth } from '@/hooks/useAuth';
 import BOMPrintDocument from '@/features/inventory/print/BOMPrintDocument';
-import { canSelectBomCosting } from '@/features/inventory/print/bomPrintUtils';
+import {
+    BOM_ALL_BOARDS,
+    getBomBoardOptions,
+    filterBomForBoard,
+    buildBomOutputFileName,
+} from '@/features/inventory/print/bomPrintUtils';
 import {
     isTextileIndustryCompany,
     getBomComponentTypes,
@@ -98,8 +102,8 @@ const BOMFormPage = () => {
     const navigate = useNavigate();
     const { addToast } = useToast();
     const { selectedCompany, companies } = useCompany();
-    const { hasPermission } = useAuth();
-    const canViewCosting = canSelectBomCosting(hasPermission);
+    const [canViewCosting, setCanViewCosting] = useState(false);
+    const savedFormSignatureRef = useRef(null);
     const resolvedCompany = companies.find((c) => c._id === selectedCompany?._id) || selectedCompany;
     const isTextile = isTextileIndustryCompany(resolvedCompany);
     const bomComponentTypes = getBomComponentTypes(isTextile);
@@ -107,7 +111,9 @@ const BOMFormPage = () => {
 
     const [loading, setLoading] = useState(isEdit);
     const [showCostInPrint, setShowCostInPrint] = useState(false);
+    const [boardSelection, setBoardSelection] = useState(BOM_ALL_BOARDS);
     const [isDownloading, setIsDownloading] = useState(false);
+    const [isPrinting, setIsPrinting] = useState(false);
     const [items, setItems] = useState([]);
     const [finishedProducts, setFinishedProducts] = useState([]);
 
@@ -167,7 +173,8 @@ const BOMFormPage = () => {
 
     useEffect(() => {
         if (!isEdit) return;
-        getBOM(id).then(data => {
+        getBOMWithAccess(id).then(({ bom: data, costingAccess }) => {
+            setCanViewCosting(costingAccess);
             const sectionMeta = normalizeBomFormFromApi(data);
             setForm({
                 ...data,
@@ -520,30 +527,49 @@ const BOMFormPage = () => {
     };
 
     const includeCostOutput = Boolean(canViewCosting && showCostInPrint);
+    const boardOptions = getBomBoardOptions(form);
+    const activeBoard = boardOptions.some((o) => o.value === boardSelection) ? boardSelection : BOM_ALL_BOARDS;
+
+    const markFormBaseline = () => {
+        if (savedFormSignatureRef.current === null && !loading && items.length > 0) {
+            savedFormSignatureRef.current = JSON.stringify(form);
+        }
+    };
+
+    const confirmSavedOutput = (actionLabel) => {
+        const baseline = savedFormSignatureRef.current;
+        if (baseline === null || baseline === JSON.stringify(form)) return true;
+        return window.confirm(
+            `This BOM has unsaved changes.\n\n${actionLabel} uses the last SAVED version of the BOM and will not include your unsaved edits.\n\nPress OK to continue with the saved version, or Cancel and click "Save BOM" first.`,
+        );
+    };
+
+    const fetchBomPdfBlob = async () => {
+        const data = await downloadBOMPDF(id, includeCostOutput, activeBoard);
+        if (data instanceof Blob && data.type === 'application/json') {
+            const text = await data.text();
+            let message = 'Failed to generate PDF document';
+            try {
+                message = JSON.parse(text).message || 'Server error generating PDF';
+            } catch (e) { /* keep generic message */ }
+            addToast(message, 'error');
+            return null;
+        }
+        return new Blob([data], { type: 'application/pdf' });
+    };
 
     const handleDownloadPDF = async () => {
+        if (!confirmSavedOutput('PDF download')) return;
         try {
             setIsDownloading(true);
-            const data = await downloadBOMPDF(id, includeCostOutput);
-            
-            // Check if the response is actually an error JSON hidden in a blob
-            if (data instanceof Blob && data.type === 'application/json') {
-                const text = await data.text();
-                try {
-                    const err = JSON.parse(text);
-                    addToast(err.message || 'Server error generating PDF', 'error');
-                } catch (e) {
-                    addToast('Failed to generate PDF document', 'error');
-                }
-                return;
-            }
-
-            const blob = new Blob([data], { type: 'application/pdf' });
+            const blob = await fetchBomPdfBlob();
+            if (!blob) return;
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `BOM_${form.bomNumber || 'Detail'}_${includeCostOutput ? 'Costing' : 'Production'}.pdf`;
+            a.download = buildBomOutputFileName(form, activeBoard, includeCostOutput, 'pdf');
             a.click();
+            setTimeout(() => window.URL.revokeObjectURL(url), 60000);
             addToast('PDF downloaded successfully', 'success');
         } catch (error) {
             console.error('PDF generation error:', error);
@@ -553,23 +579,60 @@ const BOMFormPage = () => {
         }
     };
 
-    const handlePrintRequest = () => {
-        setTimeout(() => {
-            window.print();
-        }, 150);
+    const handlePrintRequest = async () => {
+        if (!isEdit || isPrinting) return;
+        if (!confirmSavedOutput('Print')) return;
+        try {
+            setIsPrinting(true);
+            const blob = await fetchBomPdfBlob();
+            if (!blob) return;
+            const url = window.URL.createObjectURL(blob);
+            const frame = document.createElement('iframe');
+            frame.setAttribute('aria-hidden', 'true');
+            frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+            frame.onload = () => {
+                try {
+                    frame.contentWindow.focus();
+                    frame.contentWindow.print();
+                } catch (e) {
+                    window.open(url, '_blank', 'noopener');
+                }
+            };
+            frame.src = url;
+            document.body.appendChild(frame);
+            setTimeout(() => { frame.remove(); window.URL.revokeObjectURL(url); }, 10 * 60 * 1000);
+        } catch (error) {
+            console.error('BOM print error:', error);
+            addToast('Print failed', 'error');
+        } finally {
+            setIsPrinting(false);
+        }
     };
+
+    useEffect(() => {
+        if (!isEdit) return undefined;
+        const onKey = (e) => {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key).toLowerCase() === 'p') {
+                e.preventDefault();
+                handlePrintRequest();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    });
 
     const handleExport = async () => {
         if (!isEdit) {
             addToast('Please save the BOM before exporting', 'warning');
             return;
         }
+        if (!confirmSavedOutput('Excel export')) return;
         try {
-            const data = await exportBOM(id, includeCostOutput);
+            const data = await exportBOM(id, includeCostOutput, activeBoard);
             const url = window.URL.createObjectURL(new Blob([data]));
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', `BOM_${form.bomNumber || 'Detail'}_${includeCostOutput ? 'Costing' : 'Production'}.xlsx`);
+            link.setAttribute('download', buildBomOutputFileName(form, activeBoard, includeCostOutput, 'xlsx'));
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -659,7 +722,7 @@ const BOMFormPage = () => {
                 <div style={s.headerBtns}>
                     <button className="no-print" style={s.cancelBtn} onClick={() => { if (window.confirm('Discard changes and return to list?')) navigate(PATHS.INVENTORY.BOM.ROOT); }}>Cancel</button>
                     {isEdit && (
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, alignItems: 'center' }}>
                             <select
                                 className="no-print"
                                 value={includeCostOutput ? 'with' : 'without'}
@@ -671,11 +734,22 @@ const BOMFormPage = () => {
                                 {canViewCosting ? <option value="with">With Amount — Costing BOM</option> : null}
                                 <option value="without">Without Amount — Production BOM</option>
                             </select>
+                            {boardOptions.length > 0 && (
+                                <div className="no-print" title="Select Board / Section" style={{ minWidth: 220 }}>
+                                    <SearchableSelect
+                                        options={boardOptions}
+                                        value={activeBoard}
+                                        onChange={(val) => setBoardSelection(val || BOM_ALL_BOARDS)}
+                                        placeholder="Select Board / Section"
+                                        dropdownMinWidth={260}
+                                    />
+                                </div>
+                            )}
                             <button className="no-print" onClick={handleDownloadPDF} disabled={isDownloading} title="Download BOM PDF"
                                 style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '9px 12px' }}>
                                 <FileText size={16} /> PDF
                             </button>
-                            <button className="no-print" onClick={handlePrintRequest} title="Print BOM"
+                            <button className="no-print" onClick={handlePrintRequest} disabled={isPrinting} title="Print BOM"
                                 style={{ ...s.cancelBtn, display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '9px 12px' }}>
                                 <Printer size={16} /> Print
                             </button>
@@ -690,7 +764,7 @@ const BOMFormPage = () => {
                 </div>
             </div>
 
-            <div style={s.body}>
+            <div style={s.body} onPointerDownCapture={markFormBaseline} onFocusCapture={markFormBaseline} onKeyDownCapture={markFormBaseline}>
                 {/* ── LEFT COLUMN ── */}
                 <div style={s.left}>
 
@@ -1117,7 +1191,7 @@ const BOMFormPage = () => {
             </div>
             <NavigationGuides />
             {/* PRINT VIEW (HIDDEN ON SCREEN) */}
-            <BOMPrintDocument bom={printBom} company={company} includeCost={includeCostOutput} />
+            <BOMPrintDocument bom={filterBomForBoard(printBom, activeBoard)} company={company} includeCost={includeCostOutput} />
         </div>
     );
 };

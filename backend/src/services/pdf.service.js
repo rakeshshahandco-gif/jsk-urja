@@ -11,7 +11,7 @@ import { PrintFormatService } from './printFormat.service.js';
 import { billToStatePair, shipToStatePair, formatStatePair } from '../utils/documentAddress.util.js';
 import { buildPdfFormatCss, isLivePrintFormat } from '../utils/printFormatRuntime.js';
 import { buildPurchaseOrderPrintHtml } from '../templates/purchaseOrderPrintHtml.js';
-import { buildBomPrintHtml } from '../templates/bomPrintHtml.js';
+import { buildBomPrintHtml, bomPrintHtmlContainsCostLeak } from '../templates/bomPrintHtml.js';
 import { getBomPdfLaunchOptions } from '../utils/bomPdfLaunch.util.js';
 
 /**
@@ -912,19 +912,35 @@ class PDFService {
      * Generate High-Fidelity Bill of Material (BOM) PDF.
      * Supports both Full (with costing) and Technical (no costing) modes.
      */
-    static async generateBOMPDF(bom, company, includeCost = false) {
+    static async generateBOMPDF(bom, company, includeCost = false, selection = undefined) {
+        const withCost = includeCost === true;
         const logoBase64 = this.getLogoBase64(company);
-        const htmlContent = buildBomPrintHtml(bom, company || {}, { logoBase64, includeCost: includeCost === true });
+        const htmlContent = buildBomPrintHtml(bom, company || {}, { logoBase64, includeCost: withCost, selection });
+        if (!withCost && bomPrintHtmlContainsCostLeak(htmlContent)) {
+            throw new Error('Production BOM output blocked: financial data detected in document');
+        }
 
         const browser = await puppeteer.launch(getBomPdfLaunchOptions());
 
         try {
             const page = await browser.newPage();
-            await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
+            await page.emulateMediaType('print');
+            await page.setViewport({ width: 1000, height: 1400 });
+            await page.setContent(htmlContent, { waitUntil: 'load' });
+            await page.waitForFunction(() => document.body.getAttribute('data-paginated') === '1', { timeout: 20000 });
+            const check = await page.evaluate(() => ({
+                overflow: Number(document.body.getAttribute('data-overflow') || 0),
+                rows: Number(document.body.getAttribute('data-rows') || 0),
+            }));
+            const expectedRows = Math.max(1, (bom.components || []).length);
+            if (check.overflow > 0 || check.rows !== expectedRows) {
+                throw new Error(`BOM PDF layout check failed (overflow=${check.overflow}, rows=${check.rows}/${expectedRows})`);
+            }
             const pdfBuffer = await page.pdf({
                 format: 'A4',
                 printBackground: true,
-                margin: { top: '0', right: '0', bottom: '0', left: '0' }
+                preferCSSPageSize: false,
+                margin: { top: '7.5mm', right: '7.5mm', bottom: '7.5mm', left: '7.5mm' },
             });
             return pdfBuffer;
         } finally {

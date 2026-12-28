@@ -7,7 +7,13 @@ import pick from '../utils/pick.js';
 import ExcelJS from 'exceljs';
 import PDFService from '../services/pdf.service.js';
 import { CompanyProfile } from '../models/companyProfile.model.js';
-import { normalizeBomSectionsForRead, normalizeBomSectionsForWrite } from '../utils/bomSection.utils.js';
+import {
+    normalizeBomSectionsForRead,
+    normalizeBomSectionsForWrite,
+    resolveBomBoardSelection,
+    filterBomForBoard,
+    bomOutputFileName,
+} from '../utils/bomSection.utils.js';
 import {
     canViewBomCosting,
     resolveBomIncludeCost,
@@ -81,7 +87,8 @@ export const getBOMs = asyncHandler(async (req, res) => {
         page,
         limit,
         totalPages: Math.ceil(totalResults / limit),
-        totalResults
+        totalResults,
+        costingAccess: allowCosting,
     });
 });
 
@@ -93,7 +100,8 @@ export const getBOM = asyncHandler(async (req, res) => {
 
     if (!bom) throw new ApiError(httpStatus.NOT_FOUND, 'BOM not found');
     const normalized = normalizeBomSectionsForRead(bom);
-    res.send({ success: true, data: canViewBomCosting(req.user) ? normalized : stripBomCosting(normalized) });
+    const allowCosting = canViewBomCosting(req.user);
+    res.send({ success: true, data: allowCosting ? normalized : stripBomCosting(normalized), costingAccess: allowCosting });
 });
 
 // ── UPDATE ────────────────────────────────────────────────────────────────────
@@ -143,12 +151,15 @@ export const downloadBOMPDF = asyncHandler(async (req, res) => {
     if (!company) throw new ApiError(httpStatus.NOT_FOUND, 'Company profile not found');
 
     const normalizedBom = normalizeBomSectionsForRead(bom);
-    const printableBom = includeCost ? normalizedBom : stripBomCosting(normalizedBom);
-    const pdfBuffer = await PDFService.generateBOMPDF(printableBom, company, includeCost);
+    const selection = resolveBomBoardSelection(normalizedBom, req.query.board);
+    const scopedBom = filterBomForBoard(normalizedBom, selection);
+    const printableBom = includeCost ? scopedBom : stripBomCosting(scopedBom);
+    const pdfBuffer = await PDFService.generateBOMPDF(printableBom, company, includeCost, selection);
 
-    const fileName = `${bom.bomNumber}_${includeCost ? 'Costing' : 'Production'}.pdf`;
+    const fileName = bomOutputFileName(bom.bomNumber, selection, includeCost, 'pdf');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     res.send(Buffer.from(pdfBuffer));
 });
 
@@ -516,101 +527,157 @@ export const exportBOMToExcel = asyncHandler(async (req, res) => {
     if (!bom) throw new ApiError(httpStatus.NOT_FOUND, 'BOM not found');
 
     const includeCost = resolveBomIncludeCost(req.user, req.query.includeCost);
+    const normalizedBom = normalizeBomSectionsForRead(bom);
+    const selection = resolveBomBoardSelection(normalizedBom, req.query.board);
+    const scopedBom = filterBomForBoard(normalizedBom, selection);
+    const data = includeCost ? scopedBom : stripBomCosting(scopedBom);
+    const components = data.components || [];
+    const docType = includeCost ? 'Costing BOM' : 'Production BOM';
+    const product = data.finishedProductId || {};
+    const num = (v) => Number(v) || 0;
+    const sumOf = (rows, key) => rows.reduce((acc, c) => acc + num(c[key]), 0);
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'JSK URJA CRM';
-    workbook.title = includeCost ? `${bom.bomNumber} Costing BOM` : `${bom.bomNumber} Production BOM`;
-    const worksheet = workbook.addWorksheet(includeCost ? 'Costing BOM' : 'Production BOM');
-
-    // ── HEADER SECTION ──────────────────────────────────────────────────────────
-    worksheet.mergeCells('A1:G1');
-    const titleCell = worksheet.getCell('A1');
-    titleCell.value = `BILL OF MATERIAL: ${bom.bomNumber} (${includeCost ? 'Costing BOM' : 'Production BOM'})`;
-    titleCell.font = { size: 16, bold: true };
-    titleCell.alignment = { horizontal: 'center' };
-
-    worksheet.addRow(['Product:', `${bom.finishedProductId?.itemName} (${bom.finishedProductId?.itemCode})`, '', 'Version:', bom.version]);
-    worksheet.addRow(['BOM Type:', bom.bomType, '', 'Revision Date:', bom.revisionDate?.toISOString().split('T')[0]]);
-    worksheet.addRow(['Batch Size:', `${bom.productionQuantity} ${bom.finishedProductId?.uom || 'Unit'}`, '', 'Status:', bom.status]);
-    if (includeCost) {
-        worksheet.addRow(['Unit Cost:', `₹ ${bom.finalProductionCostPerUnit?.toFixed(2)}`, '', 'Total Points:', bom.components.reduce((acc, c) => acc + (c.points || 0), 0)]);
-    } else {
-        worksheet.addRow(['Total Points:', bom.components.reduce((acc, c) => acc + (c.points || 0), 0)]);
-    }
-    worksheet.addRow([]); // Gap
-
-    // ── COMPONENTS TABLE ────────────────────────────────────────────────────────
-    const tableHeader = includeCost
-        ? ['#', 'Item Code', 'Item Name', 'Type', 'Quantity', 'UOM', 'Rate (₹)', 'Total (₹)', 'Points', 'Labour Cost (₹)', 'Remarks']
-        : ['#', 'Item Code', 'Item Name', 'Type', 'Quantity', 'UOM', 'Points', 'Remarks'];
-    const headerRow = worksheet.addRow(tableHeader);
-    headerRow.eachCell((cell) => {
-        cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F81BD' } };
-        cell.alignment = { horizontal: 'center' };
-        cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+    workbook.title = `${data.bomNumber} ${docType}`;
+    const worksheet = workbook.addWorksheet(docType, {
+        pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     });
 
-    bom.components.forEach((c, idx) => {
-        const row = worksheet.addRow(includeCost ? [
-            idx + 1,
-            c.itemCode || c.itemId?.itemCode,
-            c.itemName || c.itemId?.itemName,
-            c.componentType || '',
-            c.quantity,
-            c.uom || c.itemId?.uom,
-            c.rate?.toFixed(2),
-            c.totalCost?.toFixed(2),
-            c.points || 0,
-            c.pointsLabourCost?.toFixed(2),
-            c.remarks || ''
-        ] : [
-            idx + 1,
-            c.itemCode || c.itemId?.itemCode,
-            c.itemName || c.itemId?.itemName,
-            c.componentType || '',
-            c.quantity,
-            c.uom || c.itemId?.uom,
-            c.points || 0,
-            c.remarks || ''
-        ]);
-        row.eachCell((cell) => {
-            cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+    const columns = [
+        { header: 'Sr', key: 'sr', width: 6 },
+        ...(selection.multiSection ? [{ header: 'Board / Section', key: 'section', width: 22 }] : []),
+        { header: 'Item Code', key: 'code', width: 22 },
+        { header: 'Item Description', key: 'name', width: 42 },
+        { header: 'Component Type', key: 'type', width: 12 },
+        { header: 'Quantity', key: 'qty', width: 10 },
+        { header: 'UOM', key: 'uom', width: 8 },
+        ...(includeCost ? [
+            { header: 'Item Rate', key: 'rate', width: 12, money: true },
+            { header: 'Material Cost', key: 'material', width: 14, money: true },
+        ] : []),
+        { header: 'Points', key: 'points', width: 9 },
+        ...(includeCost ? [{ header: 'Labour Cost', key: 'labour', width: 13, money: true }] : []),
+        { header: 'Remarks / PCB Reference', key: 'remarks', width: 34 },
+    ];
+    const lastCol = columns.length;
+    columns.forEach((col, i) => { worksheet.getColumn(i + 1).width = col.width; });
+    const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+
+    worksheet.mergeCells(1, 1, 1, lastCol);
+    const titleCell = worksheet.getCell(1, 1);
+    titleCell.value = `BILL OF MATERIAL — ${data.bomNumber} (${docType})`;
+    titleCell.font = { size: 15, bold: true };
+    titleCell.alignment = { horizontal: 'center' };
+
+    const info = [
+        ['Finished Product', `${product.itemName || ''} (${product.itemCode || ''})`, 'Version', data.version || ''],
+        ['BOM Type', data.bomType || '', 'Revision Date', data.revisionDate ? new Date(data.revisionDate).toISOString().split('T')[0] : ''],
+        ['Production Qty', `${data.productionQuantity ?? ''} ${product.uom || 'NOS'}`, 'Status', data.status || ''],
+        ['Board / Section', selection.label, 'Document', includeCost ? 'Costing BOM (With Amount)' : 'Production BOM (Without Amount)'],
+        ['Components', components.length, 'Total Points', sumOf(components, 'points')],
+    ];
+    info.forEach((r) => {
+        const row = worksheet.addRow([r[0], r[1], '', r[2], r[3]]);
+        row.getCell(1).font = { bold: true };
+        row.getCell(4).font = { bold: true };
+    });
+    worksheet.addRow([]);
+
+    const headerRow = worksheet.addRow(columns.map((c) => c.header));
+    headerRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E79' } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        cell.border = thin;
+    });
+    worksheet.views = [{ state: 'frozen', ySplit: headerRow.number }];
+
+    const boards = selection.mode === 'single'
+        ? selection.boards.filter((b) => b.sectionNo === selection.sectionNo)
+        : selection.boards;
+    const groups = selection.multiSection
+        ? boards.map((b) => ({ board: b, rows: components.filter((c) => (Number(c.sectionNo) || 1) === b.sectionNo) }))
+        : [{ board: null, rows: components }];
+
+    let sr = 0;
+    groups.forEach(({ board, rows }) => {
+        if (!rows.length) return;
+        if (board) {
+            const secRow = worksheet.addRow([`SECTION ${board.sectionNo} — ${board.sectionName} (${rows.length} components)`]);
+            worksheet.mergeCells(secRow.number, 1, secRow.number, lastCol);
+            secRow.getCell(1).font = { bold: true };
+            secRow.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+        }
+        rows.forEach((c) => {
+            const values = {
+                sr: ++sr,
+                section: board ? `${board.sectionNo}. ${board.sectionName}` : '',
+                code: c.itemCode || c.itemId?.itemCode || '',
+                name: c.itemName || c.itemId?.itemName || '',
+                type: c.componentType || '',
+                qty: c.quantity,
+                uom: c.uom || c.itemId?.uom || '',
+                rate: num(c.rate),
+                material: num(c.totalCost),
+                points: num(c.points),
+                labour: num(c.pointsLabourCost),
+                remarks: c.remarks || '',
+            };
+            const row = worksheet.addRow(columns.map((col) => values[col.key]));
+            row.eachCell({ includeEmpty: true }, (cell, colNo) => {
+                cell.border = thin;
+                cell.alignment = { vertical: 'top', wrapText: true };
+                if (columns[colNo - 1]?.money) cell.numFmt = '#,##0.00';
+            });
         });
     });
 
-    // ── SUMMARY SECTION ─────────────────────────────────────────────────────────
     if (includeCost) {
+        const valueCol = lastCol;
+        const labelCol = Math.max(1, lastCol - 3);
+        const addTotal = (label, value, { bold = false, money = true } = {}) => {
+            const row = worksheet.addRow([]);
+            worksheet.mergeCells(row.number, labelCol, row.number, valueCol - 1);
+            row.getCell(labelCol).value = label;
+            row.getCell(labelCol).alignment = { horizontal: 'right' };
+            row.getCell(labelCol).font = { bold: true };
+            row.getCell(valueCol).value = value;
+            if (money) row.getCell(valueCol).numFmt = '#,##0.00';
+            row.getCell(valueCol).font = { bold, color: bold ? { argb: 'FFC00000' } : undefined };
+        };
         worksheet.addRow([]);
-        worksheet.addRow(['', '', '', '', '', 'Raw Material Cost:', `₹ ${bom.totalRawMaterialCost?.toFixed(2)}`]);
-        worksheet.addRow(['', '', '', '', '', 'Processing Cost:', `₹ ${bom.totalProcessCost?.toFixed(2)}`]);
-        worksheet.addRow(['', '', '', '', '', 'Labour Cost:', `₹ ${bom.totalPointsLabourCost?.toFixed(2)}`]);
-        worksheet.addRow(['', '', '', '', '', 'Overhead Cost:', `₹ ${bom.overheadCost?.toFixed(2)}`]);
-        worksheet.addRow(['', '', '', '', '', 'Other Labour:', `₹ ${bom.labourCost?.toFixed(2)}`]);
-
-        const finalRow = worksheet.addRow(['', '', '', '', '', 'TOTAL COST:', `₹ ${(bom.finalProductionCostPerUnit * bom.productionQuantity)?.toFixed(2)}`]);
-        finalRow.getCell(6).font = { bold: true };
-        finalRow.getCell(7).font = { bold: true, color: { argb: 'FFC00000' } };
-    }
-
-    // Set widths
-    worksheet.getColumn(1).width = 5;
-    worksheet.getColumn(2).width = 20;
-    worksheet.getColumn(3).width = 35;
-    worksheet.getColumn(4).width = 10;
-    worksheet.getColumn(5).width = 12;
-    worksheet.getColumn(6).width = 12;
-    worksheet.getColumn(7).width = includeCost ? 14 : 28;
-    if (includeCost) {
-        worksheet.getColumn(8).width = 14;
-        worksheet.getColumn(9).width = 10;
-        worksheet.getColumn(10).width = 16;
-        worksheet.getColumn(11).width = 28;
-    } else {
-        worksheet.getColumn(8).width = 32;
+        if (selection.mode === 'single') {
+            const material = sumOf(components, 'totalCost');
+            const labour = sumOf(components, 'pointsLabourCost');
+            addTotal(`Board Material Cost — ${selection.label}`, material);
+            addTotal('Board Labour Cost (points)', labour);
+            addTotal('Board Total Points', sumOf(components, 'points'), { money: false });
+            addTotal('Board Total Cost (Material + Labour)', material + labour, { bold: true });
+            addTotal('Note: selected-board total only — not the finished-product cost; common costs are not allocated to boards.', '', { money: false });
+        } else {
+            if (selection.multiSection) {
+                selection.boards.forEach((b) => {
+                    const rows = components.filter((c) => (Number(c.sectionNo) || 1) === b.sectionNo);
+                    const material = sumOf(rows, 'totalCost');
+                    const labour = sumOf(rows, 'pointsLabourCost');
+                    addTotal(`SECTION ${b.sectionNo} — ${b.sectionName}: Material ${material.toFixed(2)} + Labour ${labour.toFixed(2)} | Points ${sumOf(rows, 'points')} — Board Total`, material + labour);
+                });
+            }
+            addTotal('Raw Material Cost', num(data.totalRawMaterialCost));
+            addTotal('Processing Cost (common)', num(data.totalProcessCost));
+            addTotal('Labour Cost', num(data.totalPointsLabourCost));
+            addTotal('Overhead Cost (common)', num(data.overheadCost));
+            addTotal('Other Labour (common)', num(data.labourCost));
+            addTotal('Final Unit Cost', num(data.finalProductionCostPerUnit));
+            addTotal('TOTAL COST', num(data.finalProductionCostPerUnit) * num(data.productionQuantity), { bold: true });
+        }
     }
 
     const buffer = await workbook.xlsx.writeBuffer();
+    const fileName = bomOutputFileName(data.bomNumber, selection, includeCost, 'xlsx');
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=BOM_${bom.bomNumber}_${includeCost ? 'Costing' : 'Production'}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     res.send(buffer);
 });

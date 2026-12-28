@@ -113,3 +113,94 @@ export function calcSectionCostTotals(components = []) {
     }
     return [...map.values()].sort((a, b) => a.sectionNo - b.sectionNo);
 }
+
+export const ALL_BOARDS = 'all';
+
+/** Boards / sections of a normalized BOM (stable key = sectionNo), with component counts and points. */
+export function listBomBoards(bom = {}) {
+    const sections = Array.isArray(bom.sections) && bom.sections.length
+        ? bom.sections
+        : buildDefaultSections(resolveSectionCount(bom));
+    return sections
+        .map((s) => {
+            const sectionNo = Number(s.sectionNo);
+            const rows = (bom.components || []).filter((c) => (Number(c.sectionNo) || DEFAULT_SECTION_COUNT) === sectionNo);
+            return {
+                sectionNo,
+                sectionName: String(s.sectionName || '').trim() || `Section ${sectionNo}`,
+                componentCount: rows.length,
+                totalPoints: rows.reduce((sum, c) => sum + (Number(c.points) || 0), 0),
+            };
+        })
+        .sort((a, b) => a.sectionNo - b.sectionNo);
+}
+
+/**
+ * Resolve the requested board for document output only (never used for saves).
+ * Accepts 'all' / empty, or a section number. Single-section BOMs always resolve to the complete BOM.
+ */
+export function resolveBomBoardSelection(bom = {}, requested) {
+    const boards = listBomBoards(bom);
+    const multiSection = resolveSectionCount(bom) > 1;
+    const raw = String(requested ?? '').trim().toLowerCase();
+    if (!multiSection || !raw || raw === ALL_BOARDS) {
+        return {
+            mode: ALL_BOARDS,
+            multiSection,
+            sectionNo: null,
+            sectionName: '',
+            label: multiSection ? 'All Boards — Complete BOM' : 'Complete BOM',
+            fileTag: multiSection ? 'ALL-BOARDS' : '',
+            boards,
+        };
+    }
+    const sectionNo = parseInt(raw, 10);
+    const board = Number.isFinite(sectionNo) && String(sectionNo) === raw
+        ? boards.find((b) => b.sectionNo === sectionNo)
+        : null;
+    if (!board) {
+        throw new ApiError(httpStatus.BAD_REQUEST, `Unknown board / section "${requested}" for this BOM`);
+    }
+    return {
+        mode: 'single',
+        multiSection,
+        sectionNo: board.sectionNo,
+        sectionName: board.sectionName,
+        label: `${board.sectionNo}. ${board.sectionName}`,
+        fileTag: board.sectionName,
+        boards,
+    };
+}
+
+/** Output-only copy of the BOM limited to the selected board. The stored BOM is not modified. */
+export function filterBomForBoard(bom = {}, selection) {
+    if (!selection || selection.mode !== 'single') return { ...bom };
+    return {
+        ...bom,
+        components: (bom.components || []).filter(
+            (c) => (Number(c.sectionNo) || DEFAULT_SECTION_COUNT) === selection.sectionNo,
+        ),
+    };
+}
+
+export function sanitizeFileNamePart(value) {
+    return String(value ?? '')
+        .normalize('NFKD')
+        .replace(/[^\x20-\x7E]/g, '')
+        .replace(/[\\/:*?"<>|]+/g, '-')
+        .replace(/\s+/g, '-')
+        .replace(/[^A-Za-z0-9._-]/g, '')
+        .replace(/-+/g, '-')
+        .replace(/^[-.]+|[-.]+$/g, '')
+        .toUpperCase();
+}
+
+/** e.g. JUDCTD20N-NEW-POWER-SIDE-PRODUCTION.pdf */
+export function bomOutputFileName(bomNumber, selection, includeCost, ext) {
+    const parts = [
+        sanitizeFileNamePart(bomNumber) || 'BOM',
+        sanitizeFileNamePart(selection?.fileTag || ''),
+        includeCost ? 'COSTING' : 'PRODUCTION',
+    ].filter(Boolean);
+    return `${parts.join('-')}.${ext}`;
+}

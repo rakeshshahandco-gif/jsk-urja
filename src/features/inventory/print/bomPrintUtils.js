@@ -79,3 +79,60 @@ export function paginateBomPrintItems(items = [], includeCost = false) {
 export function canSelectBomCosting(hasPermission) {
     return Boolean(hasPermission?.('inventory.bom.view_costing'));
 }
+
+export const BOM_ALL_BOARDS = 'all';
+
+function bomBoards(bom = {}) {
+    const comps = Array.isArray(bom.components) ? bom.components : [];
+    const sections = Array.isArray(bom.sections) ? bom.sections : [];
+    return sections
+        .map((s, i) => {
+            const sectionNo = Number(s.sectionNo) || i + 1;
+            return {
+                sectionNo,
+                sectionName: String(s.sectionName || '').trim() || `Section ${sectionNo}`,
+                componentCount: comps.filter((c) => (Number(c.sectionNo) || 1) === sectionNo).length,
+            };
+        })
+        .sort((a, b) => a.sectionNo - b.sectionNo);
+}
+
+/** Output-only board choices for multi-section BOMs; empty for single-section BOMs. */
+export function getBomBoardOptions(bom = {}) {
+    const boards = bomBoards(bom);
+    if (boards.length < 2) return [];
+    return [
+        { value: BOM_ALL_BOARDS, label: 'All Boards — Complete BOM', meta: `${(bom.components || []).length} components` },
+        ...boards.map((b) => ({ value: String(b.sectionNo), label: `${b.sectionNo}. ${b.sectionName}`, meta: `${b.componentCount} components` })),
+    ];
+}
+
+export function filterBomForBoard(bom = {}, board = BOM_ALL_BOARDS) {
+    if (!board || board === BOM_ALL_BOARDS) return bom;
+    const no = Number(board);
+    return { ...bom, components: (bom.components || []).filter((c) => (Number(c.sectionNo) || 1) === no) };
+}
+
+export function sanitizeBomFileNamePart(value) {
+    return String(value ?? '')
+        .normalize('NFKD')
+        .replace(/[^\x20-\x7E]/g, '')
+        .replace(/[\\/:*?"<>|]+/g, '-')
+        .replace(/\s+/g, '-')
+        .replace(/[^A-Za-z0-9._-]/g, '')
+        .replace(/-+/g, '-')
+        .replace(/^[-.]+|[-.]+$/g, '')
+        .toUpperCase();
+}
+
+/** Mirrors backend bomOutputFileName, e.g. JUDCTD20N-NEW-POWER-SIDE-COSTING.pdf */
+export function buildBomOutputFileName(bom = {}, board = BOM_ALL_BOARDS, includeCost = false, ext = 'pdf') {
+    const boards = bomBoards(bom);
+    let tag = '';
+    if (boards.length > 1 || Number(bom.sectionCount) > 1) {
+        const picked = board && board !== BOM_ALL_BOARDS ? boards.find((b) => String(b.sectionNo) === String(board)) : null;
+        tag = picked ? picked.sectionName : 'ALL-BOARDS';
+    }
+    const parts = [sanitizeBomFileNamePart(bom.bomNumber) || 'BOM', sanitizeBomFileNamePart(tag), includeCost ? 'COSTING' : 'PRODUCTION'];
+    return `${parts.filter(Boolean).join('-')}.${ext}`;
+}

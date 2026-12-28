@@ -23,8 +23,7 @@ import { getBOMs, deleteBOM, exportBOMTemplate, importBOMsExcel, exportBOMList, 
 import { PATHS } from '@/routes/paths';
 import { useToast } from '@/components/ui/Toast';
 import { BrandedLoader } from '@/components/ui';
-import { useAuth } from '@/hooks/useAuth';
-import { canSelectBomCosting } from '@/features/inventory/print/bomPrintUtils';
+import { BOM_ALL_BOARDS, buildBomOutputFileName } from '@/features/inventory/print/bomPrintUtils';
 
 const s = {
     page: { background: '#f8fafc', minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif", color: '#1e293b' },
@@ -66,8 +65,7 @@ const s = {
 const BOMPage = () => {
     const navigate = useNavigate();
     const { addToast } = useToast();
-    const { hasPermission } = useAuth();
-    const canViewCosting = canSelectBomCosting(hasPermission);
+    const [canViewCosting, setCanViewCosting] = useState(false);
     const [includeCost, setIncludeCost] = useState(false);
     const [boms, setBoms] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -80,6 +78,7 @@ const BOMPage = () => {
             setLoading(true);
             const response = await getBOMs({ ...filters, limit: 1000 });
             setBoms(response.data || []);
+            setCanViewCosting(response.costingAccess === true);
         } catch (error) {
             addToast('Failed to fetch BOMs', 'error');
         } finally {
@@ -167,7 +166,7 @@ const BOMPage = () => {
 
     const includeCostOutput = Boolean(canViewCosting && includeCost);
 
-    const handleDownloadPDF = async (id, bomNumber) => {
+    const handleDownloadPDF = async (id, bom) => {
         try {
             const data = await downloadBOMPDF(id, includeCostOutput);
             if (data instanceof Blob && data.type === 'application/json') {
@@ -184,7 +183,7 @@ const BOMPage = () => {
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `${bomNumber}_${includeCostOutput ? 'Costing' : 'Production'}.pdf`;
+            a.download = buildBomOutputFileName(bom, BOM_ALL_BOARDS, includeCostOutput, 'pdf');
             a.click();
             addToast(`PDF ${includeCostOutput ? 'Costing' : 'Production'} downloaded`, 'success');
         } catch (error) {
@@ -355,7 +354,7 @@ const BOMPage = () => {
                                         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                                             <button
                                                 style={{ ...s.actionBtn, color: '#2563eb', gap: 4, padding: '6px 8px' }}
-                                                onClick={(e) => { e.stopPropagation(); handleDownloadPDF(bom._id, bom.bomNumber); }}
+                                                onClick={(e) => { e.stopPropagation(); handleDownloadPDF(bom._id, bom); }}
                                                 title={includeCostOutput ? 'Costing BOM PDF' : 'Production BOM PDF'}
                                             >
                                                 <FileText size={14} />

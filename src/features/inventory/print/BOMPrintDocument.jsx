@@ -18,7 +18,13 @@ function Header({ bom, company, includeCost, compact }) {
         <>
             <div className={`bom-print-header${compact ? ' compact' : ''}`}>
                 <div className="bom-print-logo">
-                    {logo?.src ? <img {...logo} alt="Company logo" /> : null}
+                    {logo?.src ? (
+                        <img
+                            {...logo}
+                            style={{ ...logo.style, maxWidth: compact ? '14mm' : '18mm', maxHeight: compact ? '10mm' : '14mm', width: 'auto', height: 'auto', objectFit: 'contain' }}
+                            alt="Company logo"
+                        />
+                    ) : null}
                 </div>
                 <div>
                     <div className="bom-print-company-name">{company.companyName || ''}</div>

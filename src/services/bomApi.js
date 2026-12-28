@@ -10,6 +10,12 @@ export const getBOM = async (id) => {
     return response.data.data;
 };
 
+/** BOM plus the backend's authoritative costing-access decision for the current user. */
+export const getBOMWithAccess = async (id) => {
+    const response = await api.get(`/boms/${id}`);
+    return { bom: response.data.data, costingAccess: response.data.costingAccess === true };
+};
+
 export const createBOM = async (data) => {
     const response = await api.post('/boms', data);
     return response.data.data;
@@ -44,17 +50,17 @@ export const exportBOMList = async (params) => {
     return response.data;
 };
 
-export const exportBOM = async (id, includeCost = false) => {
+export const exportBOM = async (id, includeCost = false, board = 'all') => {
     const response = await api.get(`/boms/${id}/export`, {
-        params: { includeCost },
+        params: { includeCost, board },
         responseType: 'blob'
     });
     return response.data;
 };
 
-export const downloadBOMPDF = async (id, includeCost = false) => {
+export const downloadBOMPDF = async (id, includeCost = false, board = 'all') => {
     const response = await api.get(`/boms/${id}/pdf`, { 
-        params: { includeCost },
+        params: { includeCost, board },
         responseType: 'blob' 
     });
     return response.data;
