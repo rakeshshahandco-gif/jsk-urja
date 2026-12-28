@@ -4,58 +4,23 @@ import { BrandedLoader } from '@/components/ui/BrandedLoading';
 import { useAuth } from '@/hooks/useAuth';
 import { useCompany } from '@/contexts/CompanyContext';
 import { useFinancialYear } from '@/contexts/FinancialYearContext';
-import { getMyUiPreferences, updateMyUiPreferences } from '@/services/userUiPreferencesApi';
+import {
+    DEFAULT_TIME_ZONE,
+    SHRINK,
+    toDmy,
+    getFyDefaults,
+    validateRange,
+    useColumnPrefs,
+    ColumnsMenu,
+    useStockReportExport,
+    ExportToolbar,
+} from './stockReportCommon';
 
 const fmt = (n) => Number(n || 0).toFixed(2);
 const fmtVal = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 });
 
-const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
-const PREF_REPORT_KEY = 'rawMaterialStock';
-const prefStorageKey = (userId, companyId) => `jsk_report_columns:${PREF_REPORT_KEY}:${userId}:${companyId}`;
-
-const pad2 = (n) => String(n).padStart(2, '0');
-// FY master dates are UTC calendar dates (see backend fyUtils.parseUtcDateOnly).
-const utcYmd = (value) => {
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return '';
-    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-};
-const todayYmd = (timeZone) => {
-    try {
-        return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-    } catch {
-        return new Intl.DateTimeFormat('en-CA', { timeZone: DEFAULT_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-    }
-};
-const toDmy = (ymd) => (ymd ? ymd.split('-').reverse().join('-') : '');
-
-/** Current FY → FY start..today; previous FY → FY start..FY end; future FY → FY start..FY start. */
-const getFyDefaults = (fy, timeZone) => {
-    if (!fy?.startDate || !fy?.endDate) return null;
-    const fyStart = utcYmd(fy.startDate);
-    const fyEnd = utcYmd(fy.endDate);
-    if (!fyStart || !fyEnd) return null;
-    const today = todayYmd(timeZone);
-    const dateTo = today < fyStart ? fyStart : today > fyEnd ? fyEnd : today;
-    return { name: fy.name, fyStart, fyEnd, dateFrom: fyStart, dateTo };
-};
-
-const validateRange = ({ dateFrom, dateTo }, fy) => {
-    if (fy) {
-        if (!dateFrom || !dateTo) return 'Select both From and To dates.';
-        if (dateFrom > dateTo) return 'From date cannot be after To date.';
-        if (dateFrom < fy.fyStart || dateTo > fy.fyEnd) {
-            return `Dates must be within FY ${fy.name} (${toDmy(fy.fyStart)} to ${toDmy(fy.fyEnd)}).`;
-        }
-        return '';
-    }
-    if (dateFrom && dateTo && dateFrom > dateTo) return 'From date cannot be after To date.';
-    return '';
-};
-
 const thBase = { padding: '9px 12px', color: '#475569', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid #e2e8f0' };
 const tdBase = { padding: '7px 12px' };
-const SHRINK = { width: '1%', whiteSpace: 'nowrap' };
 
 const RAW_COLUMNS = [
     { key: 'sr', label: '#', menuLabel: '# (Sr. No.)', thAlign: 'center', style: { ...SHRINK, textAlign: 'center', color: '#94a3b8' }, render: (r, i) => i + 1 },
@@ -87,154 +52,11 @@ const RAW_COLUMNS = [
         ),
     },
 ];
-const TOGGLEABLE_KEYS = RAW_COLUMNS.filter((c) => !c.locked).map((c) => c.key);
-const DEFAULT_HIDDEN = [];
-const sanitizeHidden = (arr) => (Array.isArray(arr) ? [...new Set(arr.filter((k) => TOGGLEABLE_KEYS.includes(k)))] : []);
-
-/**
- * Column visibility per user + company: saved in the user's UI preferences
- * (preferences.reportColumns.rawMaterialStock[companyId]) and mirrored in localStorage;
- * the newer of the two wins on load.
- */
-function useColumnPrefs({ enabled, userId, companyId }) {
-    const [hidden, setHidden] = useState(DEFAULT_HIDDEN);
-    const scopeRef = useRef('');
-    const dirtyRef = useRef(false);
-    const pendingRef = useRef(null);
-    const timerRef = useRef(null);
-
-    const flush = useCallback(() => {
-        clearTimeout(timerRef.current);
-        const pending = pendingRef.current;
-        pendingRef.current = null;
-        if (!pending) return;
-        updateMyUiPreferences({ reportColumns: { [PREF_REPORT_KEY]: { [pending.companyId]: pending.entry } } })
-            .catch((err) => console.warn('[RawMaterialStockReport] Column preference not saved to server (kept on this browser):', err?.message));
-    }, []);
-
-    useEffect(() => {
-        flush();
-        dirtyRef.current = false;
-        if (!enabled || !userId || !companyId) {
-            scopeRef.current = '';
-            setHidden(DEFAULT_HIDDEN);
-            return undefined;
-        }
-        const scope = `${userId}:${companyId}`;
-        scopeRef.current = scope;
-        let local = null;
-        try { local = JSON.parse(localStorage.getItem(prefStorageKey(userId, companyId)) || 'null'); } catch { local = null; }
-        setHidden(local ? sanitizeHidden(local.hidden) : DEFAULT_HIDDEN);
-
-        let cancelled = false;
-        getMyUiPreferences()
-            .then((res) => {
-                if (cancelled || dirtyRef.current || scopeRef.current !== scope) return;
-                const server = res?.preferences?.reportColumns?.[PREF_REPORT_KEY]?.[companyId];
-                if (!server || !Array.isArray(server.hidden)) return;
-                if (local?.updatedAt && server.updatedAt && String(local.updatedAt) > String(server.updatedAt)) return;
-                setHidden(sanitizeHidden(server.hidden));
-                try { localStorage.setItem(prefStorageKey(userId, companyId), JSON.stringify(server)); } catch { /* storage unavailable */ }
-            })
-            .catch(() => { /* keep local copy */ });
-        return () => { cancelled = true; };
-    }, [enabled, userId, companyId, flush]);
-
-    useEffect(() => () => flush(), [flush]);
-
-    const save = useCallback((next) => {
-        if (!userId || !companyId) return;
-        const clean = sanitizeHidden(next);
-        dirtyRef.current = true;
-        setHidden(clean);
-        const entry = { hidden: clean, updatedAt: new Date().toISOString() };
-        try { localStorage.setItem(prefStorageKey(userId, companyId), JSON.stringify(entry)); } catch { /* storage unavailable */ }
-        pendingRef.current = { companyId, entry };
-        clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(flush, 400);
-    }, [userId, companyId, flush]);
-
-    const toggle = useCallback((key) => {
-        if (!TOGGLEABLE_KEYS.includes(key)) return;
-        save(hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]);
-    }, [hidden, save]);
-
-    return {
-        hidden,
-        toggle,
-        showAll: useCallback(() => save([]), [save]),
-        resetColumns: useCallback(() => save(DEFAULT_HIDDEN), [save]),
-    };
-}
-
-const MENU_WIDTH = 240;
-
-function ColumnsMenu({ columns, hidden, onToggle, onShowAll, onReset }) {
-    const [open, setOpen] = useState(false);
-    const [alignRight, setAlignRight] = useState(false);
-    const [maxHeight, setMaxHeight] = useState(520);
-    const wrapRef = useRef(null);
-
-    useEffect(() => {
-        if (!open) return undefined;
-        const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-        document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
-    }, [open]);
-
-    const handleOpen = () => {
-        const rect = wrapRef.current?.getBoundingClientRect();
-        if (rect) {
-            setAlignRight(rect.left + MENU_WIDTH > window.innerWidth - 8);
-            setMaxHeight(Math.max(240, Math.min(520, window.innerHeight - rect.bottom - 16)));
-        }
-        setOpen((o) => !o);
-    };
-
-    const visibleCount = columns.filter((c) => c.locked || !hidden.includes(c.key)).length;
-    const menuBtn = { flex: 1, padding: '5px 8px', fontSize: 12, borderRadius: 6, cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#334155', fontWeight: 600 };
-
-    return (
-        <div ref={wrapRef} style={{ position: 'relative' }}>
-            <button type="button" aria-haspopup="true" aria-expanded={open} onClick={handleOpen}
-                style={{ padding: '6px 12px', background: open ? '#e2e8f0' : '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 6, cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', height: '100%' }}>
-                Columns ({visibleCount}/{columns.length}) ▾
-            </button>
-            {open && (
-                <div role="menu" aria-label="Show or hide columns"
-                    style={{ position: 'absolute', top: 'calc(100% + 6px)', [alignRight ? 'right' : 'left']: 0, zIndex: 50, width: MENU_WIDTH, maxHeight, display: 'flex', flexDirection: 'column', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, boxShadow: '0 8px 24px rgba(15,23,42,0.14)' }}>
-                    <div style={{ overflowY: 'auto', padding: '6px 0' }}>
-                        {columns.map((c) => {
-                            const checked = c.locked || !hidden.includes(c.key);
-                            return (
-                                <label key={c.key}
-                                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 12px', fontSize: 13, cursor: c.locked ? 'not-allowed' : 'pointer', color: c.locked ? '#94a3b8' : '#334155' }}>
-                                    <input type="checkbox" checked={checked} disabled={c.locked} onChange={() => onToggle(c.key)} />
-                                    <span>{c.menuLabel || c.label}</span>
-                                    {c.locked && <span style={{ marginLeft: 'auto', fontSize: 10, color: '#94a3b8' }}>Always</span>}
-                                </label>
-                            );
-                        })}
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, padding: 8, borderTop: '1px solid #e2e8f0' }}>
-                        <button type="button" onClick={onShowAll} style={menuBtn}>Show All Columns</button>
-                        <button type="button" onClick={onReset} style={menuBtn}>Reset Columns</button>
-                    </div>
-                </div>
-            )}
-        </div>
-    );
-}
 
 export default function RawMaterialStockReport({ showAgeing = false }) {
     const { user } = useAuth();
     const { selectedCompany } = useCompany();
-    const { selectedFYObject, loading: fyLoading } = useFinancialYear();
+    const { selectedFY, selectedFYObject, loading: fyLoading } = useFinancialYear();
     const userId = user?._id || user?.id || '';
     const companyId = selectedCompany?._id || '';
     const timeZone = selectedCompany?.timezone || DEFAULT_TIME_ZONE;
@@ -255,8 +77,9 @@ export default function RawMaterialStockReport({ showAgeing = false }) {
     );
     const fyPending = !showAgeing && fyLoading && !!companyId;
 
-    const { hidden, toggle, showAll, resetColumns } = useColumnPrefs({ enabled: !showAgeing, userId, companyId });
+    const { hidden, toggle, showAll, resetColumns } = useColumnPrefs({ reportKey: 'rawMaterialStock', columns: RAW_COLUMNS, enabled: !showAgeing, userId, companyId });
     const visibleColumns = useMemo(() => RAW_COLUMNS.filter((c) => c.locked || !hidden.includes(c.key)), [hidden]);
+    const exporter = useStockReportExport();
 
     useEffect(() => {
         if (showAgeing || fyPending) return;
@@ -318,6 +141,18 @@ export default function RawMaterialStockReport({ showAgeing = false }) {
         setReloadKey((k) => k + 1);
     };
 
+    const handleExport = (format) => {
+        if (!applied) return;
+        exporter.run(format, {
+            report: 'raw',
+            dateFrom: applied.dateFrom || undefined,
+            dateTo: applied.dateTo || undefined,
+            search: search || undefined,
+            columns: visibleColumns.map((c) => c.key).join(','),
+            fyLabel: fyRange?.name || selectedFY || undefined,
+        });
+    };
+
     const dateInputStyle = { padding: '6px 10px', border: `1px solid ${dateError ? '#f87171' : '#cbd5e1'}`, borderRadius: 6, fontSize: 13 };
     const fyBounds = fyRange ? { min: fyRange.fyStart, max: fyRange.fyEnd } : {};
     const fyTitle = fyRange ? `FY ${fyRange.name}: ${toDmy(fyRange.fyStart)} to ${toDmy(fyRange.fyEnd)}` : undefined;
@@ -355,6 +190,9 @@ export default function RawMaterialStockReport({ showAgeing = false }) {
                     style={{ padding: '6px 12px', background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>Reset</button>
                 {!showAgeing && (
                     <ColumnsMenu columns={RAW_COLUMNS} hidden={hidden} onToggle={toggle} onShowAll={showAll} onReset={resetColumns} />
+                )}
+                {!showAgeing && (
+                    <ExportToolbar busy={exporter.busy} disabled={!applied || loading || fyPending} onExport={handleExport} />
                 )}
                 {dateError && (
                     <div role="alert" style={{ flexBasis: '100%', color: '#dc2626', fontSize: 12 }}>{dateError}</div>

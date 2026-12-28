@@ -1,23 +1,101 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import api from '../../config/api';
 import { BrandedLoader } from '@/components/ui/BrandedLoading';
+import { useAuth } from '@/hooks/useAuth';
+import { useCompany } from '@/contexts/CompanyContext';
+import { useFinancialYear } from '@/contexts/FinancialYearContext';
+import {
+    DEFAULT_TIME_ZONE,
+    SHRINK,
+    toDmy,
+    getFyDefaults,
+    validateRange,
+    useColumnPrefs,
+    ColumnsMenu,
+    useStockReportExport,
+    ExportToolbar,
+} from './stockReportCommon';
 
 const fmt = (n) => Number(n || 0).toFixed(2);
 
+const thBase = { padding: '9px 12px', color: '#475569', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid #e2e8f0' };
+const tdBase = { padding: '7px 12px' };
+
+const FG_COLUMNS = [
+    { key: 'sr', label: '#', menuLabel: '# (Sr. No.)', thAlign: 'center', style: { ...SHRINK, textAlign: 'center', color: '#94a3b8' }, render: (r, i) => i + 1 },
+    { key: 'itemCode', label: 'Item Code', locked: true, style: { fontFamily: 'monospace', fontWeight: 600, color: '#8b5cf6', minWidth: 90, overflowWrap: 'anywhere' }, render: (r) => r.itemCode },
+    { key: 'itemName', label: 'Item Name', locked: true, style: { fontWeight: 500, minWidth: 160, overflowWrap: 'anywhere' }, render: (r) => r.itemName },
+    {
+        key: 'itemType', label: 'Type', style: SHRINK,
+        render: (r) => <span style={{ fontSize: 10, background: '#f5f3ff', padding: '2px 6px', borderRadius: 4, color: '#8b5cf6', fontWeight: 600 }}>{r.itemType || '—'}</span>,
+    },
+    { key: 'uom', label: 'UOM', style: { ...SHRINK, color: '#64748b' }, render: (r) => r.uom },
+    { key: 'openingQty', label: 'Opening', style: { ...SHRINK, textAlign: 'right' }, render: (r) => fmt(r.openingQty) },
+    { key: 'productionQty', label: 'Production', style: { ...SHRINK, textAlign: 'right', color: '#10b981', fontWeight: 600 }, render: (r) => `+${fmt(r.productionQty)}` },
+    { key: 'conversionIn', label: 'Conv. In', style: { ...SHRINK, textAlign: 'right', color: '#10b981' }, render: (r) => `+${fmt(r.conversionIn)}` },
+    { key: 'salesQty', label: 'Sales', style: { ...SHRINK, textAlign: 'right', color: '#f59e0b' }, render: (r) => `-${fmt(r.salesQty)}` },
+    { key: 'replacementDispatch', label: 'Repl. Out', style: { ...SHRINK, textAlign: 'right', color: '#ef4444' }, render: (r) => `-${fmt(r.replacementDispatch)}` },
+    { key: 'conversionOut', label: 'Conv. Out', style: { ...SHRINK, textAlign: 'right', color: '#ef4444' }, render: (r) => `-${fmt(r.conversionOut)}` },
+    { key: 'closingQty', label: 'Closing', style: { ...SHRINK, textAlign: 'right', fontWeight: 700 }, render: (r) => fmt(r.closingQty) },
+    {
+        key: 'currentStock', label: 'Current Stock', style: { ...SHRINK, textAlign: 'right', fontWeight: 600 },
+        cellStyle: (r) => ({ color: r.belowReorder ? '#ef4444' : '#1e293b' }), render: (r) => fmt(r.currentStock),
+    },
+    { key: 'stockValue', label: 'Value (₹)', style: { ...SHRINK, textAlign: 'right' }, render: (r) => `₹${Number(r.stockValue || 0).toLocaleString('en-IN')}` },
+    {
+        key: 'status', label: 'Status', style: { ...SHRINK, textAlign: 'center' },
+        render: (r) => (
+            <span style={{ padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 600, background: r.belowReorder ? '#fee2e2' : '#dcfce7', color: r.belowReorder ? '#dc2626' : '#16a34a' }}>
+                {r.belowReorder ? 'Low Stock' : 'OK'}
+            </span>
+        ),
+    },
+];
+
 export default function FinishedGoodsStockReport() {
+    const { user } = useAuth();
+    const { selectedCompany } = useCompany();
+    const { selectedFY, selectedFYObject, loading: fyLoading } = useFinancialYear();
+    const userId = user?._id || user?.id || '';
+    const companyId = selectedCompany?._id || '';
+    const timeZone = selectedCompany?.timezone || DEFAULT_TIME_ZONE;
+
     const [rows, setRows] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [filters, setFilters] = useState({ dateFrom: '', dateTo: '', search: '' });
+    const [dates, setDates] = useState({ dateFrom: '', dateTo: '' });
+    const [applied, setApplied] = useState(null);
+    const [search, setSearch] = useState('');
+    const [reloadKey, setReloadKey] = useState(0);
+    const [dateError, setDateError] = useState('');
     const [summary, setSummary] = useState({ totalItems: 0, totalValue: 0, belowReorder: 0 });
+    const requestSeq = useRef(0);
+
+    const fyRange = useMemo(() => getFyDefaults(selectedFYObject, timeZone), [selectedFYObject, timeZone]);
+    const fyPending = fyLoading && !!companyId;
+
+    const { hidden, toggle, showAll, resetColumns } = useColumnPrefs({ reportKey: 'finishedGoodsStock', columns: FG_COLUMNS, enabled: true, userId, companyId });
+    const visibleColumns = useMemo(() => FG_COLUMNS.filter((c) => c.locked || !hidden.includes(c.key)), [hidden]);
+    const exporter = useStockReportExport();
+
+    useEffect(() => {
+        if (fyPending) return;
+        const d = fyRange ? { dateFrom: fyRange.dateFrom, dateTo: fyRange.dateTo } : { dateFrom: '', dateTo: '' };
+        setDates(d);
+        setApplied(d);
+        setDateError('');
+    }, [fyPending, fyRange, companyId]);
 
     const fetchReport = useCallback(async () => {
+        if (!applied) return;
+        const seq = ++requestSeq.current;
         setLoading(true);
         try {
             const params = {};
-            if (filters.dateFrom) params.dateFrom = filters.dateFrom;
-            if (filters.dateTo) params.dateTo = filters.dateTo;
-            if (filters.search) params.search = filters.search;
+            if (applied.dateFrom) params.dateFrom = applied.dateFrom;
+            if (applied.dateTo) params.dateTo = applied.dateTo;
+            if (search) params.search = search;
             const res = await api.get('/stock/finished-goods-report', params);
+            if (seq !== requestSeq.current) return;
             const data = res.data || [];
             setRows(data);
             setSummary({
@@ -28,11 +106,49 @@ export default function FinishedGoodsStockReport() {
         } catch (e) {
             console.error(e);
         } finally {
-            setLoading(false);
+            if (seq === requestSeq.current) setLoading(false);
         }
-    }, [filters]);
+    }, [applied, search]);
 
-    useEffect(() => { fetchReport(); }, [fetchReport]);
+    useEffect(() => { fetchReport(); }, [fetchReport, reloadKey]);
+
+    const handleDateChange = (field, value) => {
+        setDates((p) => ({ ...p, [field]: value }));
+        setDateError('');
+    };
+
+    const handleSearch = () => {
+        const err = validateRange(dates, fyRange);
+        if (err) { setDateError(err); return; }
+        setDateError('');
+        setApplied({ ...dates });
+        setReloadKey((k) => k + 1);
+    };
+
+    const handleReset = () => {
+        const d = fyRange ? { dateFrom: fyRange.dateFrom, dateTo: fyRange.dateTo } : { dateFrom: '', dateTo: '' };
+        setDates(d);
+        setApplied(d);
+        setSearch('');
+        setDateError('');
+        setReloadKey((k) => k + 1);
+    };
+
+    const handleExport = (format) => {
+        if (!applied) return;
+        exporter.run(format, {
+            report: 'fg',
+            dateFrom: applied.dateFrom || undefined,
+            dateTo: applied.dateTo || undefined,
+            search: search || undefined,
+            columns: visibleColumns.map((c) => c.key).join(','),
+            fyLabel: fyRange?.name || selectedFY || undefined,
+        });
+    };
+
+    const dateInputStyle = { padding: '6px 10px', border: `1px solid ${dateError ? '#f87171' : '#cbd5e1'}`, borderRadius: 6, fontSize: 13 };
+    const fyBounds = fyRange ? { min: fyRange.fyStart, max: fyRange.fyEnd } : {};
+    const fyTitle = fyRange ? `FY ${fyRange.name}: ${toDmy(fyRange.fyStart)} to ${toDmy(fyRange.fyEnd)}` : undefined;
 
     return (
         <div style={{ padding: 24, fontFamily: 'Inter, sans-serif' }}>
@@ -53,56 +169,43 @@ export default function FinishedGoodsStockReport() {
             </div>
 
             <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap', background: '#f8fafc', padding: '12px 16px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                <input type="date" value={filters.dateFrom} onChange={e => setFilters(p => ({ ...p, dateFrom: e.target.value }))}
-                    style={{ padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }} />
+                <input type="date" aria-label="From date" title={fyTitle} value={dates.dateFrom} {...fyBounds} onChange={e => handleDateChange('dateFrom', e.target.value)}
+                    style={dateInputStyle} />
                 <span style={{ alignSelf: 'center', color: '#94a3b8' }}>to</span>
-                <input type="date" value={filters.dateTo} onChange={e => setFilters(p => ({ ...p, dateTo: e.target.value }))}
-                    style={{ padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }} />
-                <input placeholder="Search item..." value={filters.search} onChange={e => setFilters(p => ({ ...p, search: e.target.value }))}
+                <input type="date" aria-label="To date" title={fyTitle} value={dates.dateTo} {...fyBounds} onChange={e => handleDateChange('dateTo', e.target.value)}
+                    style={dateInputStyle} />
+                <input placeholder="Search item..." value={search} onChange={e => setSearch(e.target.value)}
                     style={{ padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13, minWidth: 180 }} />
-                <button onClick={fetchReport} style={{ padding: '6px 16px', background: '#8b5cf6', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>Search</button>
-                <button onClick={() => setFilters({ dateFrom: '', dateTo: '', search: '' })}
+                <button onClick={handleSearch} style={{ padding: '6px 16px', background: '#8b5cf6', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>Search</button>
+                <button onClick={handleReset}
                     style={{ padding: '6px 12px', background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>Reset</button>
+                <ColumnsMenu columns={FG_COLUMNS} hidden={hidden} onToggle={toggle} onShowAll={showAll} onReset={resetColumns} />
+                <ExportToolbar busy={exporter.busy} disabled={!applied || loading || fyPending} onExport={handleExport} />
+                {dateError && (
+                    <div role="alert" style={{ flexBasis: '100%', color: '#dc2626', fontSize: 12 }}>{dateError}</div>
+                )}
             </div>
 
-            {loading ? (
+            {loading || fyPending ? (
                 <BrandedLoader size={100} />
             ) : (
                 <div style={{ overflowX: 'auto', borderRadius: 10, border: '1px solid #e2e8f0', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                         <thead>
                             <tr style={{ background: '#f5f3ff' }}>
-                                {['#', 'Item Code', 'Item Name', 'Type', 'UOM', 'Opening', 'Production', 'Conv. In', 'Sales', 'Repl. Out', 'Conv. Out', 'Closing', 'Current Stock', 'Value (₹)', 'Status'].map(h => (
-                                    <th key={h} style={{ padding: '9px 12px', textAlign: h === '#' ? 'center' : 'left', color: '#475569', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid #e2e8f0' }}>{h}</th>
+                                {visibleColumns.map(c => (
+                                    <th key={c.key} style={{ ...thBase, textAlign: c.thAlign || 'left', width: c.style?.width }}>{c.label}</th>
                                 ))}
                             </tr>
                         </thead>
                         <tbody>
                             {rows.length === 0 ? (
-                                <tr><td colSpan={13} style={{ textAlign: 'center', padding: 32, color: '#94a3b8' }}>No items found</td></tr>
+                                <tr><td colSpan={visibleColumns.length} style={{ textAlign: 'center', padding: 32, color: '#94a3b8' }}>No items found</td></tr>
                             ) : rows.map((r, i) => (
                                 <tr key={r.itemId} style={{ background: i % 2 === 0 ? '#fff' : '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                    <td style={{ padding: '7px 12px', textAlign: 'center', color: '#94a3b8' }}>{i + 1}</td>
-                                    <td style={{ padding: '7px 12px', fontFamily: 'monospace', fontWeight: 600, color: '#8b5cf6' }}>{r.itemCode}</td>
-                                    <td style={{ padding: '7px 12px', fontWeight: 500 }}>{r.itemName}</td>
-                                    <td style={{ padding: '7px 12px' }}>
-                                        <span style={{ fontSize: 10, background: '#f5f3ff', padding: '2px 6px', borderRadius: 4, color: '#8b5cf6', fontWeight: 600 }}>{r.itemType || '—'}</span>
-                                    </td>
-                                    <td style={{ padding: '7px 12px', color: '#64748b' }}>{r.uom}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right' }}>{fmt(r.openingQty)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>+{fmt(r.productionQty)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', color: '#10b981' }}>+{fmt(r.conversionIn)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', color: '#f59e0b' }}>-{fmt(r.salesQty)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', color: '#ef4444' }}>-{fmt(r.replacementDispatch)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', color: '#ef4444' }}>-{fmt(r.conversionOut)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', fontWeight: 700 }}>{fmt(r.closingQty)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right', fontWeight: 600, color: r.belowReorder ? '#ef4444' : '#1e293b' }}>{fmt(r.currentStock)}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'right' }}>₹{Number(r.stockValue || 0).toLocaleString('en-IN')}</td>
-                                    <td style={{ padding: '7px 12px', textAlign: 'center' }}>
-                                        <span style={{ padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 600, background: r.belowReorder ? '#fee2e2' : '#dcfce7', color: r.belowReorder ? '#dc2626' : '#16a34a' }}>
-                                            {r.belowReorder ? 'Low Stock' : 'OK'}
-                                        </span>
-                                    </td>
+                                    {visibleColumns.map(c => (
+                                        <td key={c.key} style={{ ...tdBase, ...c.style, ...(c.cellStyle ? c.cellStyle(r) : null) }}>{c.render(r, i)}</td>
+                                    ))}
                                 </tr>
                             ))}
                         </tbody>
