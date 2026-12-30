@@ -46,7 +46,8 @@ const td = {
 };
 
 export default function SalesOrderDetailPage() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canCreateInvoice = !hasPermission || hasPermission('sales.sales_invoices.add');
   const { id } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -132,7 +133,7 @@ export default function SalesOrderDetailPage() {
   };
 
   const handleRestore = async () => {
-    if (!window.confirm("Are you sure you want to restore this cancelled order? Status will be set back to Confirmed.")) return;
+    if (!window.confirm("Are you sure you want to restore this cancelled order? Status will be restored to its prior lifecycle state (Draft or Confirmed).")) return;
     try {
       await restoreSalesOrder(id);
       toast.success("Sales Order restored successfully");
@@ -392,8 +393,9 @@ export default function SalesOrderDetailPage() {
                   📋 View Production Sheet
                 </button>
               )}
-              {(so.status === "Draft" || so.status === "Confirmed" || so.status === "Partially Invoiced" || so.status === "Dispatched") && !isInvoiceLocked && (
+              {(so.status === "Confirmed" || so.status === "Partially Invoiced" || so.status === "Dispatched") && !isInvoiceLocked && canCreateInvoice && (
                 <button
+                  type="button"
                   onClick={() => setShowCreateInvoiceModal(true)}
                   style={{
                     padding: "9px 16px",

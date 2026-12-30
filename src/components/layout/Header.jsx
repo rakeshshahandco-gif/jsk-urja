@@ -6,6 +6,7 @@ import { LogOut, KeyRound, ChevronDown, Bell, MessageSquare, ChevronLeft, Menu }
 import { useSidebar } from '@/context/SidebarContext';
 import { useNotification } from '@/contexts/NotificationContext';
 import { useMessenger } from '@/contexts/MessengerContext';
+import { useModuleGuard } from '@/contexts/ModuleGuardContext';
 import { NotificationPanel } from './NotificationPanel';
 
 import { ROLE_CONFIG } from '@/utils/permissions';
@@ -25,6 +26,8 @@ export const Header = () => {
     const { openModal } = useModal();
     const { unreadCount } = useNotification();
     const { unreadTotal } = useMessenger();
+    const { isMenuItemEnabled } = useModuleGuard();
+    const messengerVisible = isMenuItemEnabled('messenger');
     const { isMobileLayout, toggleMobileMenu } = useSidebar();
     const [showUserMenu, setShowUserMenu] = useState(false);
     const [showNotifications, setShowNotifications] = useState(false);
@@ -237,6 +240,7 @@ export const Header = () => {
                         )}
                     </div>
 
+                    {messengerVisible && (
                     <div className={styles.notificationWrapper}>
                         <button
                             className={styles.bellButton}
@@ -251,6 +255,7 @@ export const Header = () => {
                             )}
                         </button>
                     </div>
+                    )}
 
                     <div className={styles.userMenu} ref={menuRef}>
 

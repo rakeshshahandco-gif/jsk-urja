@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useSocket } from './SocketContext';
+import { useModuleGuard } from './ModuleGuardContext';
 import * as messengerApi from '../services/messengerApi';
 import toast from 'react-hot-toast';
 import { useLiveNotification } from '@/components/ui/LiveNotificationPopup';
@@ -14,6 +15,8 @@ export const MessengerProvider = ({ children }) => {
     const { user, token } = useAuth();
     const { socket } = useSocket();
     const { showPopup } = useLiveNotification();
+    const { loading: moduleLoading, getModuleResolved } = useModuleGuard();
+    const messengerActive = !moduleLoading && getModuleResolved('messenger').state !== 'OFF';
 
     const [threads, setThreads] = useState([]);
     const [activeThread, setActiveThread] = useState(null);
@@ -34,35 +37,41 @@ export const MessengerProvider = ({ children }) => {
 
     // Initial Data Fetch
     const fetchThreads = useCallback(async () => {
-        if (!user) return;
+        if (!user || !messengerActive) return;
         try {
             const data = await messengerApi.getMyThreads();
             setThreads(data || []);
         } catch (error) {
             console.error('Failed to fetch threads:', error);
         }
-    }, [user]);
+    }, [user, messengerActive]);
 
     const fetchUnreadTotal = useCallback(async () => {
-        if (!user) return;
+        if (!user || !messengerActive) return;
         try {
             const data = await messengerApi.getUnreadSummary();
             setUnreadTotal(data.total || 0);
         } catch (error) {
             console.error('Failed to fetch unread total:', error);
         }
-    }, [user]);
+    }, [user, messengerActive]);
 
     // Initial Load
     useEffect(() => {
-        if (!user) return;
+        if (!user || !messengerActive) {
+            setThreads([]);
+            setUnreadTotal(0);
+            setMessages([]);
+            setActiveThread(null);
+            return;
+        }
         fetchThreads();
         fetchUnreadTotal();
-    }, [user, fetchThreads, fetchUnreadTotal]);
+    }, [user, messengerActive, fetchThreads, fetchUnreadTotal]);
 
     // Socket.IO Event Listeners
     useEffect(() => {
-        if (!socket || !user) return;
+        if (!socket || !user || !messengerActive) return;
 
         const handleChatMessage = ({ threadId, message }) => {
             const currentActive = activeThreadRef.current;
@@ -264,11 +273,11 @@ export const MessengerProvider = ({ children }) => {
         };
     // NOTE: `threads` is intentionally omitted from deps to keep the handler stable
     // `activeThreadRef` is used for activeThread to avoid stale closure
-    }, [socket, user, fetchThreads, fetchUnreadTotal, showPopup]);
+    }, [socket, user, messengerActive, fetchThreads, fetchUnreadTotal, showPopup]);
 
     // Background polling (1-min safety net)
     useEffect(() => {
-        if (!user) return;
+        if (!user || !messengerActive) return;
 
         const intervalId = setInterval(async () => {
             try {
@@ -293,7 +302,7 @@ export const MessengerProvider = ({ children }) => {
         }, 60000); // 60 seconds
 
         return () => clearInterval(intervalId);
-    }, [user, fetchThreads, fetchUnreadTotal]);
+    }, [user, messengerActive, fetchThreads, fetchUnreadTotal]);
 
     // Actions
     const selectThread = async (thread) => {

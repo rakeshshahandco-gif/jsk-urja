@@ -57,7 +57,12 @@ export const checkUserPermission = (user, permissionKey) => {
     // Support "module.submodule.action"
     if (typeof permissionKey === 'string' && permissionKey.includes('.')) {
         const [mod, sub, act] = permissionKey.split('.');
-        return !!permissions[mod]?.[sub]?.[act];
+        const val = permissions[mod]?.[sub]?.[act];
+        // Backward-compatible admin support for newly added actions not yet backfilled into Role docs
+        if (val === undefined && roleName === 'admin' && permissionKey === 'sales.sales_orders.submit') {
+            return true;
+        }
+        return !!val;
     }
 
     // Support "module" check (true if any submodule has any action)

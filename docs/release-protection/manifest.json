@@ -1,0 +1,361 @@
+{
+  "name": "JSK URJA CRM release protection manifest",
+  "purpose": "Every release must still contain these owner-approved protections. Checked by source inspection plus the listed tests, never by commit ancestry alone.",
+  "howToRun": "node backend/scripts/verifyReleaseProtection.mjs [--dist]   (also runs inside \"npm test\" in backend/)",
+  "rule": "Do not remove or weaken an entry without written owner approval. Add an entry whenever the owner approves a new protection.",
+  "baseline": {
+    "liveShaVerified": "cd193b1b210dcc0476ba2ca126a43de8ce6feb00",
+    "verifiedOn": "2026-12-30"
+  },
+  "protections": [
+    {
+      "id": "SI-01",
+      "title": "Sales Order save and submit never create an invoice",
+      "files": [
+        {
+          "path": "backend/src/routes/v1/salesOrder.routes.js",
+          "contains": [
+            "router.post('/:id/submit', checkPermission('sales.sales_orders.submit')"
+          ]
+        },
+        {
+          "path": "backend/src/controllers/salesOrder.controller.js",
+          "contains": [
+            "validateGenericSoUpdateStatus(so.status, body.status)"
+          ]
+        },
+        {
+          "path": "src/services/salesApi.js",
+          "contains": [
+            "submitSalesOrder"
+          ]
+        },
+        {
+          "path": "src/features/sales/SalesOrderFormPage.jsx",
+          "contains": [
+            "submitSalesOrder(id)"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/salesInvoiceHardening.test.js",
+        "backend/test/salesInvoiceCreationProtection.test.js"
+      ]
+    },
+    {
+      "id": "SI-02",
+      "title": "Order-linked Tax Invoice needs explicit confirmation, enforced by the backend",
+      "files": [
+        {
+          "path": "backend/src/utils/salesHardening.util.js",
+          "contains": [
+            "MISSING_EXPLICIT_INVOICE_CREATE",
+            "MISSING_INVOICE_CONFIRMATION",
+            "claimsEstimate && (!seriesResolved || isEstimateCreate)"
+          ]
+        },
+        {
+          "path": "backend/src/controllers/salesInvoice.controller.js",
+          "contains": [
+            "validateSalesInvoiceHardening({",
+            "seriesResolved: true"
+          ]
+        },
+        {
+          "path": "src/features/sales/SalesInvoiceFormPage.jsx",
+          "contains": [
+            "<FinalTaxInvoiceConfirmModal"
+          ]
+        },
+        {
+          "path": "src/features/sales/components/FinalTaxInvoiceConfirmModal.jsx",
+          "contains": [
+            "export default function FinalTaxInvoiceConfirmModal"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/salesInvoiceHardening.test.js"
+      ]
+    },
+    {
+      "id": "SI-03",
+      "title": "Repeated invoice requests are idempotent and audited",
+      "files": [
+        {
+          "path": "backend/src/utils/salesInvoiceCreationAudit.util.js",
+          "contains": [
+            "resolveIdempotencyKey",
+            "resolveSalesInvoiceCreationSource"
+          ]
+        },
+        {
+          "path": "backend/src/controllers/salesInvoice.controller.js",
+          "contains": [
+            "idempotencyKey: idemKey"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/salesInvoiceCreationProtection.test.js",
+        "backend/test/salesDocumentAudit.test.js"
+      ]
+    },
+    {
+      "id": "SI-04",
+      "title": "Invoice series, payment filter, settlement and Estimates menu",
+      "files": [
+        {
+          "path": "backend/src/routes/v1/salesInvoice.routes.js",
+          "contains": [
+            "router.post('/:id/settlement'"
+          ]
+        },
+        {
+          "path": "src/config/menu.config.js",
+          "contains": [
+            "id: 'sales-estimates'"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/salesInvoiceFormSeriesFilter.test.js",
+        "backend/test/salesInvoicePaymentStatusFilter.test.js",
+        "backend/test/salesInvoiceSettlement.test.js",
+        "backend/test/billWiseSettlement.test.js"
+      ]
+    },
+    {
+      "id": "DOC-01",
+      "title": "Billing and shipping address snapshots on documents",
+      "files": [
+        {
+          "path": "backend/src/services/pdf.service.js",
+          "contains": [
+            "billingAddressSnapshot?.formatted",
+            "shippingAddressSnapshot?.formatted"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/documentAddress.test.js",
+        "backend/test/gstSafeShipTo.test.js"
+      ]
+    },
+    {
+      "id": "PDF-01",
+      "title": "One Chrome at a time, two waiting, slot freed only after Chrome has exited",
+      "files": [
+        {
+          "path": "backend/src/utils/pdfResourceManager.js",
+          "contains": [
+            "export const PDF_QUEUE_LIMIT = 2;",
+            "export function withPdfBrowser",
+            "crm-pdf-job",
+            "PDF_JOB_TIMEOUT_MS"
+          ]
+        },
+        {
+          "path": "backend/src/services/pdf.service.js",
+          "contains": [
+            "withPdfBrowser(async (browser)"
+          ]
+        },
+        {
+          "path": "backend/src/services/report.service.js",
+          "contains": [
+            "return await withPdfBrowser(async (browser)"
+          ]
+        },
+        {
+          "path": "backend/src/services/stockReportExport.service.js",
+          "contains": [
+            "withPdfBrowser(async (browser)"
+          ]
+        }
+      ],
+      "forbidden": [
+        {
+          "path": "backend/src/services/pdf.service.js",
+          "text": "puppeteer.launch("
+        },
+        {
+          "path": "backend/src/services/report.service.js",
+          "text": "puppeteer.launch("
+        },
+        {
+          "path": "backend/src/services/stockReportExport.service.js",
+          "text": "puppeteer.launch("
+        },
+        {
+          "path": "backend/src/controllers/bom.controller.js",
+          "text": "puppeteer.launch("
+        }
+      ],
+      "tests": [
+        "backend/test/pdfResourceManager.test.js"
+      ]
+    },
+    {
+      "id": "PDF-02",
+      "title": "Render Chrome installation and resolver",
+      "files": [
+        {
+          "path": "backend/scripts/ensureRenderChrome.mjs",
+          "contains": [
+            "puppeteer.executablePath()"
+          ]
+        },
+        {
+          "path": "backend/src/utils/bomPdfLaunch.util.js",
+          "contains": [
+            "PUPPETEER_EXECUTABLE_PATH",
+            "resolveBomPdfExecutablePath"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/bomPrintExport.test.js"
+      ]
+    },
+    {
+      "id": "BOM-01",
+      "title": "Board-wise BOM printing",
+      "files": [
+        {
+          "path": "backend/src/models/bom.model.js",
+          "contains": [
+            "Board-wise BOM"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/bomPrintExport.test.js"
+      ]
+    },
+    {
+      "id": "INV-01",
+      "title": "Raw Material, Finished Goods, Stock Movement exports and Stock Ageing",
+      "files": [
+        {
+          "path": "backend/src/routes/v1/stock.routes.js",
+          "contains": [
+            "router.get('/report-export', exportStockReport)"
+          ]
+        },
+        {
+          "path": "backend/src/services/stockReportExport.service.js",
+          "contains": [
+            "raw: RAW_COLUMNS, fg: FG_COLUMNS, ledger: LEDGER_COLUMNS"
+          ]
+        },
+        {
+          "path": "src/config/forms.config.js",
+          "contains": [
+            "path: '/inventory/stock/ageing'"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/stockReportExport.test.js",
+        "backend/test/allowNegativeStockDefault.test.js"
+      ]
+    },
+    {
+      "id": "PO-01",
+      "title": "Purchase Order warehouse dropdown",
+      "files": [
+        {
+          "path": "src/features/purchase/PurchaseOrderFormPage.jsx",
+          "contains": [
+            "PurchaseOrderWarehouseField",
+            "getPoWarehouseOptions"
+          ]
+        }
+      ],
+      "tests": []
+    },
+    {
+      "id": "FY-01",
+      "title": "Financial Year validation and guards",
+      "files": [
+        {
+          "path": "backend/src/services/fyValidation.service.js",
+          "contains": [
+            "export async function assertNoOverlappingFY",
+            "export async function scanFinancialYearDependencies"
+          ]
+        }
+      ],
+      "tests": []
+    },
+    {
+      "id": "AUTH-01",
+      "title": "Password change ends older sessions",
+      "files": [
+        {
+          "path": "backend/src/utils/sessionValidity.util.js",
+          "contains": [
+            "export function isJwtSessionValid"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/selfChangePasswordDeploy.test.js"
+      ]
+    },
+    {
+      "id": "TAX-01",
+      "title": "GST, TDS and RCM behaviour",
+      "files": [],
+      "tests": [
+        "backend/test/gstReconciliation.engine.test.js",
+        "backend/test/printStatePairGstr1Pos.test.js",
+        "backend/test/tdsCompliance.test.js",
+        "backend/test/rcm/rcmGstr3bReconciliation.phase2d.test.js"
+      ]
+    },
+    {
+      "id": "MOD-01",
+      "title": "Messenger, HR and Payroll can be suspended alone; shared services stay on",
+      "files": [
+        {
+          "path": "backend/src/constants/moduleState.constants.js",
+          "contains": [
+            "SUSPENDABLE_MODULE_KEYS = Object.freeze(['messenger', 'hr', 'payroll'])"
+          ]
+        },
+        {
+          "path": "backend/src/constants/moduleRegistry.constants.js",
+          "contains": [
+            "code: 'messenger', label: 'Messenger', group: MODULE_GROUPS.CORE, menuIds: ['messenger'], apiPrefixes: ['/messenger']"
+          ]
+        },
+        {
+          "path": "src/features/settings/CompanyModuleAllocationPage.jsx",
+          "contains": [
+            "saveSuspensionOnly",
+            "This company has never had a full module allocation"
+          ]
+        },
+        {
+          "path": "CRM_MODULE_ARCHIVE/RESTORE_INSTRUCTIONS.md",
+          "contains": [
+            "Save Messenger / HR / Payroll only"
+          ]
+        },
+        {
+          "path": "CRM_MODULE_ARCHIVE/RENDER_SUSPENSION_PROCEDURE.md",
+          "contains": [
+            "Save Messenger / HR / Payroll only"
+          ]
+        }
+      ],
+      "tests": [
+        "backend/test/moduleStateDecision.test.js",
+        "backend/test/moduleGuard.test.js",
+        "backend/test/protectedCrmModules.regression.test.js"
+      ]
+    }
+  ]
+}

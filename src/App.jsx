@@ -317,7 +317,7 @@ import PrdProjectDetailPage from '@/features/prd/PrdProjectDetailPage';
 import PrdTestParameterMasterPage from '@/features/prd/PrdTestParameterMasterPage';
 import PrdDashboard from './features/prd/PrdDashboard';
 
-import MessengerPage from '@/features/messenger/MessengerPage';
+const MessengerPage = lazy(() => import('@/features/messenger/MessengerPage'));
 
 // R&D Samples Module
 const RdProjectListPage = lazy(() => import('./features/rdSamples/pages/RdProjectListPage'));
@@ -344,23 +344,23 @@ const UiPreferencesPage = lazy(() => import('./features/profile/UiPreferencesPag
 const WechatListPage = lazy(() => import('./features/wechat/pages/WechatListPage'));
 const WechatGroupCreatePage = lazy(() => import('./features/wechat/pages/WechatGroupCreatePage'));
 
-// HR Module
-import ShiftList from '@/features/hr/components/ShiftMaster/ShiftList';
-import EmployeeList from '@/features/hr/components/EmployeeMaster/EmployeeList';
-import EmployeeForm from '@/features/hr/components/EmployeeMaster/EmployeeForm';
-import HRDashboard from '@/features/hr/components/HRDashboard';
-import HolidayListPage from '@/features/hr/components/HolidayListPage';
-import AttendancePage from '@/features/hr/components/AttendancePage';
-import AttendanceImportPage from '@/features/hr/components/AttendanceImportPage';
-import LeaveManagementPage from '@/features/hr/components/LeaveManagementPage';
-import PayrollPage from '@/features/hr/components/PayrollPage';
-import HRReportsPage from '@/features/hr/components/HRReportsPage';
-import HRSettingsPage from '@/features/hr/components/HRSettingsPage';
-import DailyAttendanceReport from '@/features/hr/components/DailyAttendanceReport';
-import MonthlySummaryReport from '@/features/hr/components/MonthlySummaryReport';
-import LateComingReport from '@/features/hr/components/LateComingReport';
-import MissingPunchReport from '@/features/hr/components/MissingPunchReport';
-import SalaryWorkingReport from '@/features/hr/components/SalaryWorkingReport';
+// HR Module — lazy so suspended HR pages are not loaded into the main bundle.
+const ShiftList = lazy(() => import('@/features/hr/components/ShiftMaster/ShiftList'));
+const EmployeeList = lazy(() => import('@/features/hr/components/EmployeeMaster/EmployeeList'));
+const EmployeeForm = lazy(() => import('@/features/hr/components/EmployeeMaster/EmployeeForm'));
+const HRDashboard = lazy(() => import('@/features/hr/components/HRDashboard'));
+const HolidayListPage = lazy(() => import('@/features/hr/components/HolidayListPage'));
+const AttendancePage = lazy(() => import('@/features/hr/components/AttendancePage'));
+const AttendanceImportPage = lazy(() => import('@/features/hr/components/AttendanceImportPage'));
+const LeaveManagementPage = lazy(() => import('@/features/hr/components/LeaveManagementPage'));
+const PayrollPage = lazy(() => import('@/features/hr/components/PayrollPage'));
+const HRReportsPage = lazy(() => import('@/features/hr/components/HRReportsPage'));
+const HRSettingsPage = lazy(() => import('@/features/hr/components/HRSettingsPage'));
+const DailyAttendanceReport = lazy(() => import('@/features/hr/components/DailyAttendanceReport'));
+const MonthlySummaryReport = lazy(() => import('@/features/hr/components/MonthlySummaryReport'));
+const LateComingReport = lazy(() => import('@/features/hr/components/LateComingReport'));
+const MissingPunchReport = lazy(() => import('@/features/hr/components/MissingPunchReport'));
+const SalaryWorkingReport = lazy(() => import('@/features/hr/components/SalaryWorkingReport'));
 import GstrReportPage from '@/features/reports/GstrReportPage';
 import Gstr3bReportPage from '@/features/reports/Gstr3bReportPage';
 import Gstr9ReportPage from '@/features/reports/Gstr9ReportPage';

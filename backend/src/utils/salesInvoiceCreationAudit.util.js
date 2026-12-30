@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { SI_CREATION_SOURCES, SI_CREATION_SOURCE_VALUES } from '../constants/salesInvoiceCreation.constants.js';
+import { extractClientIp, extractUserAgent } from './clientIp.util.js';
 
 export function isAllowedCreationSource(value) {
     return SI_CREATION_SOURCE_VALUES.includes(String(value || '').trim());
@@ -50,7 +51,8 @@ export function buildSalesInvoiceCreationAuditFields({
 } = {}) {
     const user = req.user || {};
     const path = req.originalUrl || req.path || body.creationRoute || '';
-    const userAgent = req.headers?.['user-agent'] || body.userAgent || '';
+    const userAgent = extractUserAgent(req, body.userAgent || '');
+    const clientIp = extractClientIp(req);
     const creationSource = resolveSalesInvoiceCreationSource({
         hintedSource: body.creationSource,
         linkedSoId,
@@ -70,7 +72,9 @@ export function buildSalesInvoiceCreationAuditFields({
         sourceDocumentNumber: String(soNumber || body.soNumber || body.sourceDocumentNumber || '').trim(),
         idempotencyKey: resolveIdempotencyKey(req, body),
         requestId: resolveRequestId(req, body),
-        createdFromUserAgent: String(userAgent || '').slice(0, 500),
-        createdFromIp: String(req.ip || req.headers?.['x-forwarded-for'] || '').slice(0, 120),
+        createdFromUserAgent: userAgent,
+        createdFromIp: clientIp,
+        clientIp,
+        userAgent,
     };
 }

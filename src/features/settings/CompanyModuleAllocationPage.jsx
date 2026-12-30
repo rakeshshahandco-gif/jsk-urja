@@ -11,7 +11,9 @@ import {
 } from '@/services/moduleAllocationApi';
 import { getIndustryTemplates } from '@/services/industryTemplateApi';
 import toast from 'react-hot-toast';
-import { PHASE2_PILOT_MODULE_KEYS, MODULE_STATE, MODULE_LOCK_MODE } from '@/utils/moduleAccessDecision';
+import { PHASE2_PILOT_MODULE_KEYS, SUSPENDABLE_MODULE_KEYS, MODULE_STATE, MODULE_LOCK_MODE, resolveModuleState } from '@/utils/moduleAccessDecision';
+
+const ALLOCATION_STATE_KEYS = [...PHASE2_PILOT_MODULE_KEYS, ...SUSPENDABLE_MODULE_KEYS];
 
 const inp = {
     padding: '8px 12px',
@@ -53,7 +55,7 @@ export default function CompanyModuleAllocationPage() {
         disabledModules: [],
         moduleGuardEnabled: false,
         moduleAllocationConfigured: false,
-        moduleStates: PHASE2_PILOT_MODULE_KEYS.map(emptyPilotState),
+        moduleStates: ALLOCATION_STATE_KEYS.map(emptyPilotState),
         deploymentConfig: {
             databaseName: '',
             backendUrl: '',
@@ -82,18 +84,25 @@ export default function CompanyModuleAllocationPage() {
             setConfigurationLocked(!!c.configurationLocked);
             setConfigurationLockReason(c.configurationLockReason || '');
             const resolvedPilot = data?.effective?.resolvedPilotModules || [];
-            const pilotStates = PHASE2_PILOT_MODULE_KEYS.map((key) => {
+            const effective = data?.effective || {};
+            const pilotStates = ALLOCATION_STATE_KEYS.map((key) => {
                 const fromResolved = resolvedPilot.find((r) => r.moduleKey === key);
                 const fromStored = (c.moduleStates || []).find((s) => String(s.moduleKey).toLowerCase() === key);
+                const computed = resolveModuleState({
+                    moduleGuardEnabled: !!effective.moduleGuardEnabled,
+                    enabledModules: effective.enabledModules || c.enabledModules || [],
+                    moduleStates: effective.moduleStates || c.moduleStates || [],
+                    moduleCode: key,
+                });
                 return {
                     moduleKey: key,
-                    state: fromResolved?.state || MODULE_STATE.ON,
-                    lockMode: fromResolved?.lockMode || fromStored?.lockMode || null,
-                    lockReason: fromStored?.lockReason || fromResolved?.lockReason || '',
+                    state: fromResolved?.state || computed.state || MODULE_STATE.ON,
+                    lockMode: fromResolved?.lockMode || computed.lockMode || fromStored?.lockMode || null,
+                    lockReason: fromStored?.lockReason || fromResolved?.lockReason || computed.lockReason || '',
                     remarks: fromStored?.remarks || '',
                     changedBy: fromStored?.changedBy || fromResolved?.changedBy || null,
                     changedAt: fromStored?.changedAt || fromResolved?.changedAt || null,
-                    source: fromResolved?.source || 'enabledModules',
+                    source: fromResolved?.source || computed.source || 'enabledModules',
                 };
             });
             setForm({
@@ -199,6 +208,10 @@ export default function CompanyModuleAllocationPage() {
             toast.error('Company configuration is locked');
             return;
         }
+        // First full save switches an unconfigured company from "everything open" to "ticked modules only".
+        if (!form.moduleAllocationConfigured && !window.confirm(
+            'This company has never had a full module allocation. Saving now will BLOCK every module that is not ticked below (for example Purchase, Inventory, Accounts, GST).\n\nTo suspend only Messenger, HR or Payroll, press Cancel and use "Save Messenger / HR / Payroll only".\n\nContinue with the full save?',
+        )) return;
         setSaving(true);
         try {
             await updateCompanyModuleAllocation(companyId, {
@@ -214,6 +227,39 @@ export default function CompanyModuleAllocationPage() {
             });
             await refreshModules();
             toast.success('Module allocation saved');
+            await loadCompany(companyId);
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Save failed');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    /** Sends only the suspendable module states, so no other module's allocation can change. */
+    const saveSuspensionOnly = async () => {
+        if (!companyId) {
+            toast.error('Select a company');
+            return;
+        }
+        if (configurationLocked) {
+            toast.error('Company configuration is locked');
+            return;
+        }
+        setSaving(true);
+        try {
+            await updateCompanyModuleAllocation(companyId, {
+                moduleStates: (form.moduleStates || [])
+                    .filter((s) => SUSPENDABLE_MODULE_KEYS.includes(s.moduleKey))
+                    .map((s) => ({
+                        moduleKey: s.moduleKey,
+                        state: s.state,
+                        lockMode: s.state === MODULE_STATE.LOCKED ? (s.lockMode || MODULE_LOCK_MODE.READ_ONLY) : null,
+                        lockReason: s.lockReason || '',
+                        remarks: s.remarks || '',
+                    })),
+            });
+            await refreshModules();
+            toast.success('Messenger / HR / Payroll states saved');
             await loadCompany(companyId);
         } catch (err) {
             toast.error(err?.response?.data?.message || 'Save failed');
@@ -444,7 +490,7 @@ export default function CompanyModuleAllocationPage() {
 
                     <div style={{ marginBottom: 24, padding: 16, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
                         <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 800, color: '#0f172a' }}>
-                            Phase 2 — Pilot module states (tasks / crm / sales)
+                            Module states (tasks / crm / sales, plus messenger / hr / payroll)
                         </h3>
                         <p style={{ margin: '0 0 14px', fontSize: 12, color: '#64748b' }}>
                             ON = normal. LOCKED = visible with lock mode. OFF = hidden and API blocked. Missing state falls back to enabledModules checkbox.
@@ -526,6 +572,17 @@ export default function CompanyModuleAllocationPage() {
                                 </div>
                             );
                         })}
+                        <button
+                            type="button"
+                            disabled={fieldDisabled}
+                            onClick={saveSuspensionOnly}
+                            style={{ padding: '10px 16px', background: fieldDisabled ? '#94a3b8' : '#0f766e', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 700, cursor: fieldDisabled ? 'not-allowed' : 'pointer' }}
+                        >
+                            Save Messenger / HR / Payroll only
+                        </button>
+                        <p style={{ margin: '8px 0 0', fontSize: 12, color: '#64748b' }}>
+                            Saves only these three states. No other module is changed.
+                        </p>
                     </div>
 
                     {Object.entries(grouped).map(([group, mods]) => (

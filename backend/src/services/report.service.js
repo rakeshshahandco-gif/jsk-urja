@@ -1,6 +1,6 @@
 import Customer from '../models/customer.model.js';
 import ExcelJS from 'exceljs';
-import puppeteer from 'puppeteer';
+import { withPdfBrowser } from '../utils/pdfResourceManager.js';
 import Reminder from '../models/reminder.model.js';
 import Conversation from '../models/conversation.model.js';
 import Followup from '../models/followup.model.js';
@@ -366,12 +366,15 @@ const generatePDFReport = async (filters, options) => {
         </html>
     `;
 
-    const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] });
-    const page = await browser.newPage();
-    await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
-    const pdfBuffer = await page.pdf({ format: 'A4', landscape: true, printBackground: true, margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' } });
-    await browser.close();
-    return pdfBuffer;
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+            return await page.pdf({ format: 'A4', landscape: true, printBackground: true, margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' } });
+        } finally {
+            await page.close().catch(() => {});
+        }
+    });
 };
 
 /**
@@ -537,12 +540,15 @@ const generateFollowUpPDFReport = async (filters, options) => {
             <tbody>${reminders.map(r => `<tr><td>${r.customer?.customerName || 'Unknown Customer'}</td><td>${r.customer?.company || '-'}</td><td>${new Date(r.reminderDate).toLocaleDateString()}</td><td>${r.followUpType}</td><td>${r.priority}</td><td>${r.conversation?.discussionDetails || r.taskNote || '-'}</td><td>${r.isClosed ? 'Closed' : (new Date(r.reminderDate) < today ? 'Overdue' : 'Pending')}</td></tr>`).join('')}</tbody></table>
         </body></html>`;
 
-    const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] });
-    const page = await browser.newPage();
-    await page.setContent(htmlContent);
-    const pdfBuffer = await page.pdf({ format: 'A4', landscape: true });
-    await browser.close();
-    return pdfBuffer;
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(htmlContent);
+            return await page.pdf({ format: 'A4', landscape: true });
+        } finally {
+            await page.close().catch(() => {});
+        }
+    });
 };
 
 
@@ -600,9 +606,6 @@ const generateReminderPDFReport = async (filters, options) => {
     options.limit = 'all';
     const { results } = await reminderService.queryReminders(filters, options);
 
-    const browser = await puppeteer.launch({ headless: 'new' });
-    const page = await browser.newPage();
-
     const htmlContent = `
         <html>
             <head>
@@ -658,11 +661,15 @@ const generateReminderPDFReport = async (filters, options) => {
         </html>
     `;
 
-    await page.setContent(htmlContent);
-    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px' } });
-
-    await browser.close();
-    return pdfBuffer;
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(htmlContent);
+            return await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px' } });
+        } finally {
+            await page.close().catch(() => {});
+        }
+    });
 };
 
 /**
@@ -721,9 +728,6 @@ const generateOpenReminderPDFReport = async (filters, options) => {
     options.limit = 'all';
     const { results } = await reminderService.queryReminders(filters, options);
 
-    const browser = await puppeteer.launch({ headless: 'new' });
-    const page = await browser.newPage();
-
     const htmlContent = `
         <html>
             <head>
@@ -778,11 +782,15 @@ const generateOpenReminderPDFReport = async (filters, options) => {
         </html>
     `;
 
-    await page.setContent(htmlContent);
-    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px' } });
-
-    await browser.close();
-    return pdfBuffer;
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(htmlContent);
+            return await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px' } });
+        } finally {
+            await page.close().catch(() => {});
+        }
+    });
 };
 
 
@@ -1169,16 +1177,17 @@ const generateDashboardListExport = async (format, filters) => {
                         : ''
                 }
                 </body></html>`;
-            const browser = await puppeteer.launch({
-                headless: 'new',
-                args: ['--no-sandbox', '--disable-setuid-sandbox'],
+            return await withPdfBrowser(async (browser) => {
+                const page = await browser.newPage();
+                try {
+                    await page.setContent(html, { waitUntil: 'networkidle0' });
+                    return await page.pdf({ format: 'A4', printBackground: true });
+                } finally {
+                    await page.close().catch(() => {});
+                }
             });
-            const page = await browser.newPage();
-            await page.setContent(html, { waitUntil: 'networkidle0' });
-            const pdf = await page.pdf({ format: 'A4', printBackground: true });
-            await browser.close();
-            return pdf;
         } catch (err) {
+            if (err?.statusCode === 429 || err?.statusCode === 504) throw err;
             // Fall back to Excel so export still works when Chrome/puppeteer is unavailable
             console.error('Follow-up dashboard PDF export failed, falling back to Excel:', err?.message || err);
             return generateDashboardListExport('excel', filters);
@@ -1517,12 +1526,15 @@ const generateFollowupTaskReportExport = async (format, filters, customerId = nu
         return Buffer.from(htmlContent);
     }
 
-    const browser = await puppeteer.launch({ headless: 'new' });
-    const page = await browser.newPage();
-    await page.setContent(htmlContent);
-    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px', left: '20px', right: '20px' } });
-    await browser.close();
-    return pdfBuffer;
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(htmlContent);
+            return await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px', left: '20px', right: '20px' } });
+        } finally {
+            await page.close().catch(() => {});
+        }
+    });
 };
 
 
@@ -1885,12 +1897,15 @@ const generateItemPDFReport = async (filters, options) => {
         </html>
     `;
 
-    const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
-    const page = await browser.newPage();
-    await page.setContent(htmlContent);
-    const pdfBuffer = await page.pdf({ format: 'A4', landscape: true, printBackground: true });
-    await browser.close();
-    return pdfBuffer;
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent(htmlContent);
+            return await page.pdf({ format: 'A4', landscape: true, printBackground: true });
+        } finally {
+            await page.close().catch(() => {});
+        }
+    });
 };
 
 export default {

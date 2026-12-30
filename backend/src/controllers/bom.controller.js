@@ -160,6 +160,10 @@ export const downloadBOMPDF = asyncHandler(async (req, res) => {
     try {
         pdfBuffer = await PDFService.generateBOMPDF(printableBom, company, includeCost, selection);
     } catch (error) {
+        if (error?.statusCode === 429 || error?.statusCode === 504) {
+            logger.error(`[BOM PDF] ${bom.bomNumber} board=${req.query.board || 'all'} failed: ${error?.message || error}`);
+            return res.status(error.statusCode).send({ code: error.statusCode, message: error.message });
+        }
         const failure = describeBomPdfFailure(error);
         logger.error(`[BOM PDF] ${bom.bomNumber} board=${req.query.board || 'all'} failed: ${error?.message || error}`);
         return res.status(failure.status).send({ code: failure.status, message: failure.message });

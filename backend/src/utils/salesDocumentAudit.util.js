@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { SALES_DOC_ACTOR_TYPES } from '../constants/salesDocumentAudit.constants.js';
+import { extractClientIp, extractUserAgent } from './clientIp.util.js';
 
 function asId(value) {
     if (!value) return null;
@@ -143,8 +144,8 @@ export function requestMetaFromReq(req = {}, body = {}) {
         requestId,
         httpMethod: String(req.method || '').slice(0, 12),
         apiRoute: String(req.originalUrl || req.path || '').slice(0, 400),
-        ipAddress: String(req.ip || req.headers?.['x-forwarded-for'] || '').slice(0, 120),
-        userAgent: String(req.headers?.['user-agent'] || '').slice(0, 500),
+        ipAddress: extractClientIp(req),
+        userAgent: extractUserAgent(req),
         companyId: req.companyId || null,
         financialYear: String(body.financialYear || req.headers?.['x-financial-year'] || req.query?.financialYear || '').trim(),
         financialYearId: String(body.financialYearId || req.headers?.['x-financial-year-id'] || req.financialYearId || '').trim(),

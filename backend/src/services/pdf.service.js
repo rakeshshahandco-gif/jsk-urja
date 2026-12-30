@@ -1,4 +1,3 @@
-import puppeteer from 'puppeteer';
 import { numberToWords } from '../utils/numberToWords.js';
 import fs from 'fs';
 import path from 'path';
@@ -12,7 +11,7 @@ import { billToStatePair, shipToStatePair, formatStatePair } from '../utils/docu
 import { buildPdfFormatCss, isLivePrintFormat } from '../utils/printFormatRuntime.js';
 import { buildPurchaseOrderPrintHtml } from '../templates/purchaseOrderPrintHtml.js';
 import { buildBomPrintHtml, bomPrintHtmlContainsCostLeak } from '../templates/bomPrintHtml.js';
-import { getBomPdfLaunchOptions } from '../utils/bomPdfLaunch.util.js';
+import { withPdfBrowser } from '../utils/pdfResourceManager.js';
 
 /**
  * PDF Service for generating high-quality document PDFs using Puppeteer
@@ -424,23 +423,19 @@ class PDFService {
             </html>
         `;
 
-        const browser = await puppeteer.launch({ 
-            headless: 'new', 
-            args: ['--no-sandbox', '--disable-setuid-sandbox'] 
-        });
-        
-        try {
+        return withPdfBrowser(async (browser) => {
             const page = await browser.newPage();
-            await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
-            const pdfBuffer = await page.pdf({
-                format: 'A4',
-                printBackground: true,
-                margin: { top: '0', right: '0', bottom: '0', left: '0' }
-            });
-            return pdfBuffer;
-        } finally {
-            await browser.close();
-        }
+            try {
+                await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
+                return await page.pdf({
+                    format: 'A4',
+                    printBackground: true,
+                    margin: { top: '0', right: '0', bottom: '0', left: '0' }
+                });
+            } finally {
+                await page.close().catch(() => {});
+            }
+        });
     }
 
     /**
@@ -460,23 +455,19 @@ class PDFService {
         }
         const htmlContent = buildPurchaseOrderPrintHtml(po, company, user, { logoBase64, signatureBase64 });
 
-        const browser = await puppeteer.launch({
-            headless: 'new',
-            args: ['--no-sandbox', '--disable-setuid-sandbox']
-        });
-
-        try {
+        return withPdfBrowser(async (browser) => {
             const page = await browser.newPage();
-            await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
-            const pdfBuffer = await page.pdf({
-                format: 'A4',
-                printBackground: true,
-                margin: { top: '0', right: '0', bottom: '0', left: '0' }
-            });
-            return pdfBuffer;
-        } finally {
-            await browser.close();
-        }
+            try {
+                await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
+                return await page.pdf({
+                    format: 'A4',
+                    printBackground: true,
+                    margin: { top: '0', right: '0', bottom: '0', left: '0' }
+                });
+            } finally {
+                await page.close().catch(() => {});
+            }
+        });
     }
 
     /**
@@ -503,23 +494,19 @@ class PDFService {
             </body>
             </html>`;
 
-        const browser = await puppeteer.launch({
-            headless: 'new',
-            args: ['--no-sandbox', '--disable-setuid-sandbox']
-        });
-
-        try {
+        return withPdfBrowser(async (browser) => {
             const page = await browser.newPage();
-            await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
-            const pdfBuffer = await page.pdf({
-                format: 'A4',
-                printBackground: true,
-                margin: { top: '0', right: '0', bottom: '0', left: '0' }
-            });
-            return pdfBuffer;
-        } finally {
-            await browser.close();
-        }
+            try {
+                await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
+                return await page.pdf({
+                    format: 'A4',
+                    printBackground: true,
+                    margin: { top: '0', right: '0', bottom: '0', left: '0' }
+                });
+            } finally {
+                await page.close().catch(() => {});
+            }
+        });
     }
     /**
      * Generate High-Fidelity Sales Invoice PDF matching the Frontend layout.
@@ -630,21 +617,19 @@ class PDFService {
                 </div>
                 </body></html>
             `;
-            const browser = await puppeteer.launch({
-                headless: 'new',
-                args: ['--no-sandbox', '--disable-setuid-sandbox'],
-            });
-            try {
+            return withPdfBrowser(async (browser) => {
                 const page = await browser.newPage();
-                await page.setContent(estimateHtml, { waitUntil: 'domcontentloaded' });
-                return await page.pdf({
-                    format: 'A4',
-                    printBackground: true,
-                    margin: { top: '0', right: '0', bottom: '0', left: '0' },
-                });
-            } finally {
-                await browser.close();
-            }
+                try {
+                    await page.setContent(estimateHtml, { waitUntil: 'domcontentloaded' });
+                    return await page.pdf({
+                        format: 'A4',
+                        printBackground: true,
+                        margin: { top: '0', right: '0', bottom: '0', left: '0' },
+                    });
+                } finally {
+                    await page.close().catch(() => {});
+                }
+            });
         }
 
         const htmlContent = `
@@ -889,23 +874,19 @@ class PDFService {
             </html>
         `;
 
-        const browser = await puppeteer.launch({ 
-            headless: 'new', 
-            args: ['--no-sandbox', '--disable-setuid-sandbox'] 
-        });
-        
-        try {
+        return withPdfBrowser(async (browser) => {
             const page = await browser.newPage();
-            await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
-            const pdfBuffer = await page.pdf({
-                format: 'A4',
-                printBackground: true,
-                margin: { top: '0', right: '0', bottom: '0', left: '0' }
-            });
-            return pdfBuffer;
-        } finally {
-            await browser.close();
-        }
+            try {
+                await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
+                return await page.pdf({
+                    format: 'A4',
+                    printBackground: true,
+                    margin: { top: '0', right: '0', bottom: '0', left: '0' }
+                });
+            } finally {
+                await page.close().catch(() => {});
+            }
+        });
     }
 
     /**
@@ -920,32 +901,31 @@ class PDFService {
             throw new Error('Production BOM output blocked: financial data detected in document');
         }
 
-        const browser = await puppeteer.launch(getBomPdfLaunchOptions());
-
-        try {
+        return withPdfBrowser(async (browser) => {
             const page = await browser.newPage();
-            await page.emulateMediaType('print');
-            await page.setViewport({ width: 1000, height: 1400 });
-            await page.setContent(htmlContent, { waitUntil: 'load' });
-            await page.waitForFunction(() => document.body.getAttribute('data-paginated') === '1', { timeout: 20000 });
-            const check = await page.evaluate(() => ({
-                overflow: Number(document.body.getAttribute('data-overflow') || 0),
-                rows: Number(document.body.getAttribute('data-rows') || 0),
-            }));
-            const expectedRows = Math.max(1, (bom.components || []).length);
-            if (check.overflow > 0 || check.rows !== expectedRows) {
-                throw new Error(`BOM PDF layout check failed (overflow=${check.overflow}, rows=${check.rows}/${expectedRows})`);
+            try {
+                await page.emulateMediaType('print');
+                await page.setViewport({ width: 1000, height: 1400 });
+                await page.setContent(htmlContent, { waitUntil: 'load' });
+                await page.waitForFunction(() => document.body.getAttribute('data-paginated') === '1', { timeout: 20000 });
+                const check = await page.evaluate(() => ({
+                    overflow: Number(document.body.getAttribute('data-overflow') || 0),
+                    rows: Number(document.body.getAttribute('data-rows') || 0),
+                }));
+                const expectedRows = Math.max(1, (bom.components || []).length);
+                if (check.overflow > 0 || check.rows !== expectedRows) {
+                    throw new Error(`BOM PDF layout check failed (overflow=${check.overflow}, rows=${check.rows}/${expectedRows})`);
+                }
+                return await page.pdf({
+                    format: 'A4',
+                    printBackground: true,
+                    preferCSSPageSize: false,
+                    margin: { top: '7.5mm', right: '7.5mm', bottom: '7.5mm', left: '7.5mm' },
+                });
+            } finally {
+                await page.close().catch(() => {});
             }
-            const pdfBuffer = await page.pdf({
-                format: 'A4',
-                printBackground: true,
-                preferCSSPageSize: false,
-                margin: { top: '7.5mm', right: '7.5mm', bottom: '7.5mm', left: '7.5mm' },
-            });
-            return pdfBuffer;
-        } finally {
-            await browser.close();
-        }
+        });
     }
 }
 

@@ -128,16 +128,30 @@ describe('No hidden automatic Sales Invoice creation', () => {
         const numberPos = createFn.indexOf('getNextNumberFromSeries');
         assert.ok(blockPos > 0 && numberPos > blockPos, 'qty block must run before series allocation');
     });
+
+    it('rejects Estimate series on Tax Invoice creation path', () => {
+        const invoiceCtrl = read('controllers/salesInvoice.controller.js');
+        const soCtrl = read('controllers/salesOrder.controller.js');
+        assert.match(
+            invoiceCtrl,
+            /Estimate series cannot be used for Tax Invoice creation\. Please select a valid Tax Invoice series\./
+        );
+        assert.match(invoiceCtrl, /intentionalEstimate/);
+        assert.match(soCtrl, /Cannot create a Tax Invoice using an Estimate series/);
+    });
 });
 
 describe('Tax Invoice form series eligibility (Estimate + Tax Invoice; no Credit Note)', () => {
     it('SalesInvoiceFormPage does not auto-inherit Estimate on Tax Invoice mode; intentional Estimate flagged', () => {
         const formPath = path.join(__dirname, '../../src/features/sales/SalesInvoiceFormPage.jsx');
         const src = fs.readFileSync(formPath, 'utf8');
+        // SO → Tax Invoice still prefers Tax Invoice default (does not auto-inherit Estimate)
         assert.match(src, /does not auto-inherit Estimate/i);
         assert.match(src, /mayInheritSeries = isEstimateForm[\s\S]*?: !soSeriesIsEstimate/);
+        // Dropdown eligibility excludes Credit Note / Debit / Challan
         assert.match(src, /isInvoiceFormEligibleSeries/);
         assert.match(src, /dt === 'Credit Note'/);
+        // Selecting Estimate on this screen sends intentional Estimate flags (backend verifies series)
         assert.match(src, /creatingEstimate \? 'estimate' : 'tax_invoice'/);
         assert.match(src, /estimateOnly: creatingEstimate \? true : undefined/);
         assert.match(src, /\/sales\/estimates\/new/);

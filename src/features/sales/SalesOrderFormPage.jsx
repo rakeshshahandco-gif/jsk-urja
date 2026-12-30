@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { createSalesOrder, getSalesOrderById, updateSalesOrder, getInvoiceSeries, getInvoiceSeriesById, previewNextInvoiceNo } from '@/services/salesApi';
+import { createSalesOrder, getSalesOrderById, updateSalesOrder, submitSalesOrder, getInvoiceSeries, getInvoiceSeriesById, previewNextInvoiceNo } from '@/services/salesApi';
 import DocumentAddressPanel, { loadCustomerAddressDefaults, shippingStateRequired, SHIPPING_STATE_MESSAGE } from './components/DocumentAddressPanel';
+import { useAuth } from '@/hooks/useAuth';
 import { getCustomers, searchCustomers, getCustomer } from '@/services/customerApi';
 import { getItems } from '@/services/itemApi';
 import { getStickers } from '@/services/stickerApi';
@@ -114,6 +115,8 @@ const Field = ({ label: l, children }) => <div><label style={label}>{l}</label>{
 export default function SalesOrderFormPage() {
     const navigate = useNavigate();
     const { id } = useParams();
+    const { hasPermission } = useAuth();
+    const canSubmitOrder = !hasPermission || hasPermission('sales.sales_orders.submit');
     const isEdit = Boolean(id);
     const [saving, setSaving] = useState(false);
     const [loading, setLoading] = useState(isEdit);
@@ -498,7 +501,10 @@ export default function SalesOrderFormPage() {
         }
     };
 
+    const soSubmitLockRef = useRef(false);
+
     const handleSubmit = async (nextStatus) => {
+        if (soSubmitLockRef.current || saving) return;
 
         if (!form.customerName) return toast.error('Customer name is required');
         if (!form.customerId) return toast.error('Please select customer from the list or create new customer.');
@@ -506,25 +512,54 @@ export default function SalesOrderFormPage() {
         if (shippingStateRequired(form.shippingAddressSource, form.shippingAddressSnapshot)) return toast.error(SHIPPING_STATE_MESSAGE);
         if (form.orderCategory === 'Replacement' && !form.warrantyDetails?.trim()) return toast.error('Please enter Warranty Details for Replacement order.');
         if (form.items.some(i => !i.itemName || !i.qty || !i.rate)) return toast.error('All items need name, qty, and rate');
+
+        const isExplicitSubmit = nextStatus === 'Confirmed';
+        if (isExplicitSubmit) {
+            const ok = window.confirm(
+                'Submit this Sales Order?\n\n'
+                + 'After submit it becomes Confirmed and can be invoiced.\n'
+                + 'Submitting does NOT create a Tax Invoice — you must Create Invoice separately.'
+            );
+            if (!ok) return;
+        }
+
+        soSubmitLockRef.current = true;
         setSaving(true);
         try {
             const selectedSeries = seriesList.find(s => String(s._id) === normalizeSeriesId(form.seriesId));
             const effectiveFreightGstRate = gstApplicable
                 ? (Number(form.freightGstRate) || Number(form.items[0]?.gstRate) || 18)
                 : 0;
-            const payload = {
+            const basePayload = {
                 ...form,
                 seriesId: normalizeSeriesId(form.seriesId) || form.seriesId,
                 seriesName: selectedSeries?.seriesName || form.seriesName || '',
-                status: nextStatus || form.status || 'Draft',
                 freightAmount: Number(form.freightAmount) || 0,
                 freightGstRate: effectiveFreightGstRate,
-                items: form.items.map(i => ({ ...i, qty: Number(i.qty), rate: Number(i.rate), gstRate: Number(i.gstRate) || 18 }))
+                items: form.items.map(i => ({ ...i, qty: Number(i.qty), rate: Number(i.rate), gstRate: Number(i.gstRate) || 18 })),
             };
-            if (isEdit) { await updateSalesOrder(id, payload); toast.success('Updated!'); navigate(PATHS.SALES.ORDER_DETAIL(id)); }
-            else { const so = await createSalesOrder(payload); toast.success('Sales Order created!'); navigate(PATHS.SALES.ORDER_DETAIL(so._id)); }
+            if (isEdit) {
+                // Generic PUT /sales-orders/:id must NEVER send lifecycle status.
+                const { status: _omitStatus, submittedBy: _omitSubBy, submittedAt: _omitSubAt, ...draftUpdatePayload } = basePayload;
+                await updateSalesOrder(id, draftUpdatePayload);
+                if (isExplicitSubmit) {
+                    // Dedicated state-transition endpoint: Draft -> Confirmed (never creates invoice)
+                    await submitSalesOrder(id);
+                    toast.success('Sales Order submitted (Confirmed). No Tax Invoice was created.');
+                } else {
+                    toast.success('Draft saved!');
+                }
+                navigate(PATHS.SALES.ORDER_DETAIL(id));
+            } else {
+                const so = await createSalesOrder({ ...basePayload, status: 'Draft' });
+                toast.success('Sales Order created as Draft!');
+                navigate(PATHS.SALES.ORDER_DETAIL(so._id));
+            }
         } catch (e) { toast.error(e.response?.data?.message || 'Save failed'); }
-        finally { setSaving(false); }
+        finally {
+            setSaving(false);
+            soSubmitLockRef.current = false;
+        }
     };
 
     return (
@@ -947,12 +982,12 @@ export default function SalesOrderFormPage() {
                         </button>
                     )}
                     {(!form.status || form.status === 'Draft') && (
-                        <button onClick={() => handleSubmit('Draft')} disabled={saving} style={{ padding: '10px 24px', background: '#fff', color: '#0d9488', border: '1px solid #0d9488', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>
+                        <button type="button" onClick={() => handleSubmit('Draft')} disabled={saving} style={{ padding: '10px 24px', background: '#fff', color: '#0d9488', border: '1px solid #0d9488', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>
                             {saving ? 'Saving...' : isEdit ? 'Save Draft' : 'Save as Draft'}
                         </button>
                     )}
-                    {isEdit && form.status === 'Draft' && (
-                        <button onClick={() => handleSubmit('Confirmed')} disabled={saving} style={{ padding: '10px 24px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14, boxShadow: '0 2px 8px rgba(13,148,136,0.3)' }}>
+                    {isEdit && form.status === 'Draft' && canSubmitOrder && (
+                        <button type="button" onClick={() => handleSubmit('Confirmed')} disabled={saving} style={{ padding: '10px 24px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14, boxShadow: '0 2px 8px rgba(13,148,136,0.3)' }}>
                             {saving ? 'Processing...' : '✓ Submit Order'}
                         </button>
                     )}

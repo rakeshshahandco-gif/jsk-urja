@@ -18,11 +18,22 @@ export const MODULE_LOCK_MODE = {
 /** Pilot keys approved for Phase 2 ON / LOCKED / OFF. Do not rename. */
 export const PHASE2_PILOT_MODULE_KEYS = Object.freeze(['tasks', 'crm', 'sales']);
 
+/**
+ * Extra keys allowed for reversible localhost/owner suspension via moduleStates.
+ * Does not expand Phase 2 pilot enforcement or turn moduleGuardEnabled on.
+ */
+export const SUSPENDABLE_MODULE_KEYS = Object.freeze(['messenger', 'hr', 'payroll']);
+
 export const MODULE_STATE_VALUES = Object.freeze(Object.values(MODULE_STATE));
 export const MODULE_LOCK_MODE_VALUES = Object.freeze(Object.values(MODULE_LOCK_MODE));
 
 export function isPilotModuleKey(moduleKey) {
     return PHASE2_PILOT_MODULE_KEYS.includes(String(moduleKey || '').trim().toLowerCase());
+}
+
+export function isModuleStateUpdateAllowed(moduleKey) {
+    const key = String(moduleKey || '').trim().toLowerCase();
+    return isPilotModuleKey(key) || SUSPENDABLE_MODULE_KEYS.includes(key);
 }
 
 /**

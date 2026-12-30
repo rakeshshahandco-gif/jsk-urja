@@ -14,6 +14,9 @@ export const createSalesOrder = (data) =>
 export const updateSalesOrder = (id, data) =>
     apiClient.put(`/sales-orders/${id}`, data).then(r => r.data.data);
 
+export const submitSalesOrder = (id) =>
+    apiClient.post(`/sales-orders/${id}/submit`).then(r => r.data);
+
 export const cancelSalesOrder = (id) =>
     apiClient.post(`/sales-orders/${id}/cancel`).then(r => r.data);
 

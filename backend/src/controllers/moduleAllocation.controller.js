@@ -23,7 +23,8 @@ import {
     MODULE_STATE_VALUES,
     MODULE_LOCK_MODE_VALUES,
     PHASE2_PILOT_MODULE_KEYS,
-    isPilotModuleKey,
+    SUSPENDABLE_MODULE_KEYS,
+    isModuleStateUpdateAllowed,
     moduleStatesToMap,
 } from '../constants/moduleState.constants.js';
 import { resolveModuleState } from '../constants/moduleAccessDecision.constants.js';
@@ -42,10 +43,10 @@ function normalizeModuleStatesPayload(rawList, { user }) {
     for (const raw of rawList) {
         const moduleKey = String(raw?.moduleKey || '').trim().toLowerCase();
         if (!moduleKey) continue;
-        if (!isPilotModuleKey(moduleKey)) {
+        if (!isModuleStateUpdateAllowed(moduleKey)) {
             throw new ApiError(
                 400,
-                `Module state updates are limited to Phase 2 pilot modules: ${PHASE2_PILOT_MODULE_KEYS.join(', ')}`,
+                `Module state updates are limited to: ${[...PHASE2_PILOT_MODULE_KEYS, ...SUSPENDABLE_MODULE_KEYS].join(', ')}`,
             );
         }
         const state = String(raw?.state || '').trim().toUpperCase();

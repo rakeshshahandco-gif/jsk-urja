@@ -228,7 +228,14 @@ export const PERMISSION_REGISTRY = [
         id: 'sales',
         name: 'Sales',
         submodules: [
-            { id: 'sales_orders', name: 'Sales Orders', actions: EXTENDED_ACTIONS },
+            {
+                id: 'sales_orders',
+                name: 'Sales Orders',
+                actions: [
+                    ...EXTENDED_ACTIONS,
+                    { id: 'submit', label: 'Submit Sales Order', type: 'boolean' },
+                ],
+            },
             {
                 id: 'sales_invoices',
                 name: 'Tax Invoice GST',

@@ -1,6 +1,5 @@
 import ExcelJS from 'exceljs';
-import puppeteer from 'puppeteer';
-import { getBomPdfLaunchOptions } from '../utils/bomPdfLaunch.util.js';
+import { withPdfBrowser } from '../utils/pdfResourceManager.js';
 import {
     excelSafeCellValue,
     validateGeneratedXlsxBuffer,
@@ -256,34 +255,6 @@ const PDF_LAYOUTS = [
     { orientation: 'landscape', fontPt: 6.5, wrapNumbers: true, breakAnywhere: true },
 ];
 
-let pdfActive = null;
-let pdfWaiting = 0;
-const MAX_PDF_WAITING = 2;
-
-/** One Chrome at a time for these reports; a short queue, then a friendly "busy" error. */
-async function withPdfSlot(task) {
-    if (pdfActive && pdfWaiting >= MAX_PDF_WAITING) {
-        const err = new Error('Another stock report PDF is being generated. Please try again in a moment.');
-        err.statusCode = 429;
-        throw err;
-    }
-    pdfWaiting += 1;
-    try {
-        while (pdfActive) {
-            try { await pdfActive; } catch { /* previous job's error is not ours */ }
-        }
-    } finally {
-        pdfWaiting -= 1;
-    }
-    const job = (async () => task())();
-    pdfActive = job;
-    try {
-        return await job;
-    } finally {
-        if (pdfActive === job) pdfActive = null;
-    }
-}
-
 export async function renderStockReportPdf(doc, { logoBase64 = '' } = {}) {
     const htmlDoc = {
         company: { name: doc.companyName, logoBase64 },
@@ -300,10 +271,9 @@ export async function renderStockReportPdf(doc, { logoBase64 = '' } = {}) {
     const expectedRows = htmlDoc.rows.length;
     const footerTemplate = buildStockReportFooter({ companyName: doc.companyName, title: doc.title });
 
-    return withPdfSlot(async () => {
-        const browser = await puppeteer.launch(getBomPdfLaunchOptions());
+    return withPdfBrowser(async (browser) => {
+        const page = await browser.newPage();
         try {
-            const page = await browser.newPage();
             await page.emulateMediaType('print');
             await page.setViewport({ width: 1200, height: 1600 });
             const layouts = PDF_LAYOUTS.filter((l) => !l.maxColumns || doc.columns.length <= l.maxColumns);
@@ -338,7 +308,7 @@ export async function renderStockReportPdf(doc, { logoBase64 = '' } = {}) {
             });
             return { buffer: Buffer.from(pdf), layout: chosen };
         } finally {
-            await browser.close();
+            await page.close().catch(() => {});
         }
     });
 }

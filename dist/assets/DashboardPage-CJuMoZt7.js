@@ -1,1 +1,0 @@
-import{j as e}from"./index-CIQWq6GA.js";import o from"./ModuleHomePage-BCHv7veb.js";const s=()=>e.jsxDEV(o,{moduleName:"dashboard",title:"Home",subtitle:"Your Global Shortcuts"},void 0,!1,{fileName:"D:/JSK-INVENTORY-REPORTS-RELEASE-2026-12-28/src/features/dashboard/DashboardPage.jsx",lineNumber:5,columnNumber:12},void 0);export{s as default};

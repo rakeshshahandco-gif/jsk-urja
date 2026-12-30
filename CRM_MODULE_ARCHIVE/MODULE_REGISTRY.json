@@ -1,0 +1,154 @@
+{
+  "archiveName": "CRM_MODULE_ARCHIVE",
+  "scope": "JSK URJA. Suspended on localhost. Production changes only when the owner follows RENDER_SUSPENSION_PROCEDURE.md.",
+  "createdAt": "2026-12-30",
+  "git": {
+    "branch": "release/crm-safety-memory-optimization-2026-12-30",
+    "previousLiveSha": "cd193b1b210dcc0476ba2ca126a43de8ce6feb00",
+    "note": "All module source stays in the release itself. This archive stores references only."
+  },
+  "policy": {
+    "neverDeleteHistoricalRecords": true,
+    "doNotCopySourceIntoProductionBuild": true,
+    "restoreMustNotOverwriteFutureCrmImprovements": true,
+    "moduleGuardEnabledMustStayUnchanged": true
+  },
+  "modules": [
+    {
+      "code": "messenger",
+      "label": "Messenger",
+      "status": "SUSPENDED",
+      "reason": "Always-on provider polling and dedicated chat traffic; low operational value versus memory/CPU.",
+      "preserve": [
+        "msgthreads",
+        "msgmessages",
+        "msgunreads",
+        "permissions",
+        "source code"
+      ],
+      "sharedAndMustRemain": [
+        "Socket.IO",
+        "WhatsApp",
+        "task chat /task-chats",
+        "notifications",
+        "account groups /accounts/masters/groups",
+        "legacy /groups task groups"
+      ],
+      "frontend": [
+        "src/features/messenger/MessengerPage.jsx",
+        "src/features/messenger/MessengerPage.module.scss",
+        "src/features/messenger/components/ThreadListItem.jsx",
+        "src/features/messenger/components/ThreadList.jsx",
+        "src/features/messenger/components/NewThreadModal.jsx",
+        "src/features/messenger/components/MessageComposer.jsx",
+        "src/features/messenger/components/MessageBubble.jsx",
+        "src/features/messenger/components/ContactList.jsx",
+        "src/features/messenger/components/ChatWindow.jsx",
+        "src/contexts/MessengerContext.jsx",
+        "src/services/messengerApi.js",
+        "src/App.jsx",
+        "src/components/layout/Header.jsx",
+        "src/config/menu.config.js"
+      ],
+      "backend": [
+        "backend/src/routes/v1/messenger.routes.js",
+        "backend/src/controllers/messenger.controller.js",
+        "backend/src/models/msgThread.model.js",
+        "backend/src/models/msgMessage.model.js",
+        "backend/src/models/msgUnread.model.js",
+        "backend/src/config/socket.js"
+      ],
+      "apiPrefixes": [
+        "/api/v1/messenger"
+      ],
+      "routes": [
+        "/messenger"
+      ]
+    },
+    {
+      "code": "hr",
+      "label": "HR Management",
+      "status": "SUSPENDED",
+      "dedicatedPayrollAlsoSuspended": true,
+      "preserve": [
+        "employees",
+        "attendances",
+        "shifts",
+        "holidays",
+        "salaryworkings",
+        "hrsettings",
+        "permissions",
+        "source code"
+      ],
+      "mustRemain": [
+        "User Master",
+        "Department Master /users/departments",
+        "login",
+        "permissions",
+        "production",
+        "BOM labour costing"
+      ],
+      "frontend": [
+        "src/features/hr/components/HRDashboard.jsx",
+        "src/features/hr/components/EmployeeMaster/EmployeeList.jsx",
+        "src/features/hr/components/EmployeeMaster/EmployeeForm.jsx",
+        "src/features/hr/components/ShiftMaster/ShiftList.jsx",
+        "src/features/hr/components/ShiftMaster/ShiftForm.jsx",
+        "src/features/hr/components/AttendancePage.jsx",
+        "src/features/hr/components/AttendanceImportPage.jsx",
+        "src/features/hr/components/LeaveManagementPage.jsx",
+        "src/features/hr/components/PayrollPage.jsx",
+        "src/features/hr/components/HolidayListPage.jsx",
+        "src/features/hr/components/HRReportsPage.jsx",
+        "src/features/hr/components/HRSettingsPage.jsx",
+        "src/features/hr/components/DailyAttendanceReport.jsx",
+        "src/features/hr/components/MonthlySummaryReport.jsx",
+        "src/features/hr/components/LateComingReport.jsx",
+        "src/features/hr/components/MissingPunchReport.jsx",
+        "src/features/hr/components/SalaryWorkingReport.jsx",
+        "src/services/hrApi.js"
+      ],
+      "backend": [
+        "backend/src/routes/v1/hr.routes.js",
+        "backend/src/routes/v1/payroll.routes.js",
+        "backend/src/controllers/hr.controller.js",
+        "backend/src/controllers/payroll.controller.js",
+        "backend/src/services/payroll.service.js",
+        "backend/src/models/employee.model.js",
+        "backend/src/models/attendance.model.js",
+        "backend/src/models/shift.model.js",
+        "backend/src/models/holiday.model.js",
+        "backend/src/models/salaryWorking.model.js",
+        "backend/src/models/hrSettings.model.js"
+      ],
+      "apiPrefixes": [
+        "/api/v1/hr",
+        "/api/v1/payroll"
+      ],
+      "routes": [
+        "/hr"
+      ]
+    },
+    {
+      "code": "payroll",
+      "label": "Payroll",
+      "status": "SUSPENDED",
+      "parent": "hr",
+      "apiPrefixes": [
+        "/api/v1/payroll"
+      ]
+    },
+    {
+      "code": "hr_communication",
+      "label": "HR Communication",
+      "status": "HOLD",
+      "reason": "No separate module, route, menu, or permission was identified. WhatsApp Communication and email Communication remain active."
+    },
+    {
+      "code": "taxation_home",
+      "label": "Taxation launcher",
+      "status": "RETAINED",
+      "reason": "Hiding the Taxation parent menu provides negligible memory savings. GST, TDS and TCS remain available."
+    }
+  ]
+}

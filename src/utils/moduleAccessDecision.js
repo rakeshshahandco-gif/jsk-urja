@@ -16,6 +16,8 @@ export const MODULE_LOCK_MODE = {
 
 export const PHASE2_PILOT_MODULE_KEYS = Object.freeze(['tasks', 'crm', 'sales']);
 
+export const SUSPENDABLE_MODULE_KEYS = Object.freeze(['messenger', 'hr', 'payroll']);
+
 export const MODULE_ACCESS_DENY_REASON = {
     MODULE_NOT_ALLOCATED: 'MODULE_NOT_ALLOCATED',
     MODULE_GUARD_OFF: 'MODULE_GUARD_OFF',
